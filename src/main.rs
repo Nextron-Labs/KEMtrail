@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use kemtrail::guidance;
-use kemtrail::import::parse_nmap_xml;
+use kemtrail::import::import_nmap_xml;
 use kemtrail::net::Timeouts;
 use kemtrail::report::{self, Format, Style};
 use kemtrail::scan::{self, Policy, ScanOptions};
@@ -87,13 +87,13 @@ struct ScanArgs {
     #[arg(long, value_enum, default_value = "standard")]
     profile: Profile,
 
-    /// Maximum simultaneous connections across all targets.
-    #[arg(short = 'c', long, default_value_t = 128)]
-    concurrency: usize,
+    /// Maximum simultaneous connections across all targets (1-4096).
+    #[arg(short = 'c', long, default_value_t = 128, value_parser = clap::value_parser!(u32).range(1..=4096))]
+    concurrency: u32,
 
-    /// Maximum simultaneous probes against a single target.
-    #[arg(long, default_value_t = 4)]
-    per_target: usize,
+    /// Maximum simultaneous probes against a single target (1-16).
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..=16))]
+    per_target: u32,
 
     /// TCP connect timeout in seconds.
     #[arg(long, default_value_t = 5.0)]
@@ -103,8 +103,8 @@ struct ScanArgs {
     #[arg(short = 't', long, default_value_t = 8.0)]
     timeout: f64,
 
-    /// Retries for probes that fail at the network level (timeouts, resets).
-    #[arg(long, default_value_t = 1)]
+    /// Retries for probes that fail at the network level, e.g. timeouts and resets (0-5).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(0..=5))]
     retries: u32,
 
     /// ALPN protocols to offer (comma-separated), e.g. h2,http/1.1.
@@ -156,11 +156,34 @@ fn collect_targets(a: &ScanArgs) -> Result<Vec<Target>> {
         let text = read_source(p)?;
         targets.extend(parse_target_list(&text, &opts, &p.display().to_string())?);
     }
+    let mut nmap_notes = Vec::new();
     for p in &a.nmap {
         let text = read_source(p)?;
-        targets.extend(parse_nmap_xml(&text, &p.display().to_string(), a.nmap_all_open)?);
+        let imported = import_nmap_xml(&text, &p.display().to_string(), a.nmap_all_open)?;
+        if imported.skipped_open_ports > 0 {
+            nmap_notes.push(format!(
+                "{}: {} host(s), {} open TCP port(s), {} not recognized as TLS, SSH or STARTTLS mail and skipped",
+                p.display(),
+                imported.hosts,
+                imported.open_tcp_ports,
+                imported.skipped_open_ports
+            ));
+        } else if imported.open_tcp_ports == 0 {
+            nmap_notes.push(format!("{}: {} host(s), no open TCP ports", p.display(), imported.hosts));
+        }
+        targets.extend(imported.targets);
     }
-    Ok(dedupe(targets))
+    let targets = dedupe(targets);
+    if !a.nmap.is_empty() && !nmap_notes.is_empty() {
+        let hint = if a.nmap_all_open { "" } else { "; add --nmap-all-open to scan every open TCP port as TLS" };
+        if targets.is_empty() {
+            bail!("no importable targets ({}){hint}", nmap_notes.join("; "));
+        }
+        if !a.quiet {
+            eprintln!("kemtrail: note: {}{hint}", nmap_notes.join("; "));
+        }
+    }
+    Ok(targets)
 }
 
 fn secs(v: f64, name: &str) -> Result<Duration> {
@@ -183,12 +206,12 @@ async fn run_scan(a: ScanArgs) -> Result<i32> {
     }
     let settings = Settings {
         timeouts: Timeouts { connect: secs(a.connect_timeout, "connect-timeout")?, io: secs(a.timeout, "timeout")? },
-        retries: a.retries.min(5),
+        retries: a.retries,
         profile: a.profile,
         alpn: a.alpn.clone(),
-        per_target: a.per_target.clamp(1, 16),
+        per_target: a.per_target as usize,
     };
-    let concurrency = fit_concurrency(a.concurrency.clamp(1, 4096));
+    let concurrency = fit_concurrency(a.concurrency as usize);
     let opts = ScanOptions { settings, concurrency, policy: a.require };
 
     let stdout_tty = std::io::stdout().is_terminal();
@@ -314,8 +337,18 @@ fn explain(id: Option<String>, all: bool, markdown: bool) -> Result<i32> {
     }
 }
 
+/// Exit codes: 0 success / policy pass, 1 error (including invalid
+/// arguments), 2 policy fail, 3 policy unconfirmed.
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            // Help and --version are not errors. Everything else (unknown
+            // flags, bad values) exits 1, keeping 2 and 3 for policy results.
+            let _ = e.print();
+            return if e.use_stderr() { ExitCode::from(1) } else { ExitCode::SUCCESS };
+        }
+    };
     let result = match cli.command {
         Command::Explain { id, all, markdown } => explain(id, all, markdown),
         Command::Scan(a) => {

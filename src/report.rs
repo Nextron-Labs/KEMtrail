@@ -173,7 +173,7 @@ pub fn text_target(r: &TargetReport, st: &Style) -> String {
         bits.push(format!("ML-DSA when requested: {}", a.pq_auth_available.label()));
     }
     if let Some(leaf) = a.chain.first() {
-        bits.push(format!("leaf expires in {} days", leaf.days_remaining));
+        bits.push(expiry_text(leaf.days_remaining));
     }
     if !bits.is_empty() {
         let _ = writeln!(s, "                  {}", bits.join(" | "));
@@ -224,6 +224,19 @@ pub fn text_target(r: &TargetReport, st: &Style) -> String {
     }
     s.push('\n');
     s
+}
+
+fn plural(n: i64) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// Human wording for whole days until the leaf certificate expires.
+pub fn expiry_text(days: i64) -> String {
+    match days {
+        d if d < 0 => format!("leaf expired {} day{} ago", -d, plural(-d)),
+        0 => "leaf expires today".into(),
+        d => format!("leaf expires in {d} day{}", plural(d)),
+    }
 }
 
 fn short_path(p: &str) -> &str {
@@ -454,6 +467,15 @@ mod tests {
         assert_eq!(Format::from_path("out.jsonl"), Some(Format::Jsonl));
         assert_eq!(Format::from_path("out.csv"), Some(Format::Csv));
         assert_eq!(Format::from_path("out.bin"), None);
+    }
+
+    #[test]
+    fn expiry_wording() {
+        assert_eq!(expiry_text(1), "leaf expires in 1 day");
+        assert_eq!(expiry_text(29), "leaf expires in 29 days");
+        assert_eq!(expiry_text(0), "leaf expires today");
+        assert_eq!(expiry_text(-1), "leaf expired 1 day ago");
+        assert_eq!(expiry_text(-3), "leaf expired 3 days ago");
     }
 
     #[test]

@@ -60,13 +60,28 @@ fn attr(e: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
         .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
 }
 
+/// Result of an nmap import, with counts for explaining empty imports.
+#[derive(Debug, Default)]
+pub struct NmapImport {
+    pub targets: Vec<Target>,
+    pub hosts: usize,
+    pub open_tcp_ports: usize,
+    /// Open TCP ports not recognized as TLS, SSH or STARTTLS mail.
+    pub skipped_open_ports: usize,
+}
+
 /// Parse nmap XML and return targets for open TCP ports that look like TLS,
 /// STARTTLS-capable mail services or SSH. With `all_open`, every other open
 /// TCP port is imported as TLS too.
 pub fn parse_nmap_xml(xml: &str, source: &str, all_open: bool) -> Result<Vec<Target>> {
+    Ok(import_nmap_xml(xml, source, all_open)?.targets)
+}
+
+/// Like [`parse_nmap_xml`], with import statistics.
+pub fn import_nmap_xml(xml: &str, source: &str, all_open: bool) -> Result<NmapImport> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
-    let mut out = Vec::new();
+    let mut out = NmapImport::default();
     let mut host: Option<Host> = None;
     let mut port: Option<Port> = None;
     loop {
@@ -140,13 +155,18 @@ pub fn parse_nmap_xml(xml: &str, source: &str, all_open: bool) -> Result<Vec<Tar
     Ok(out)
 }
 
-fn emit(h: Host, source: &str, all_open: bool, out: &mut Vec<Target>) {
+fn emit(h: Host, source: &str, all_open: bool, out: &mut NmapImport) {
     let Some(addr) = h.addr else { return };
+    out.hosts += 1;
     let ip = addr.parse().ok();
     for p in h.ports.iter().filter(|p| p.tcp && p.open && p.port != 0) {
-        let Some(protocol) = protocol_for(p, all_open) else { continue };
+        out.open_tcp_ports += 1;
+        let Some(protocol) = protocol_for(p, all_open) else {
+            out.skipped_open_ports += 1;
+            continue;
+        };
         let host = h.user_hostname.clone().unwrap_or_else(|| addr.clone());
-        out.push(Target {
+        out.targets.push(Target {
             input: format!("{}:{} ({})", host, p.port, p.service.as_deref().unwrap_or("unknown")),
             host,
             port: p.port,
@@ -195,6 +215,14 @@ mod tests {
             ]
         );
         assert_eq!(ts[0].address, Some("192.0.2.10".parse().unwrap()));
+    }
+
+    #[test]
+    fn import_counts_skipped_ports() {
+        let r = import_nmap_xml(XML, "scan.xml", false).unwrap();
+        assert_eq!((r.hosts, r.open_tcp_ports, r.skipped_open_ports, r.targets.len()), (2, 5, 1, 4));
+        let r = import_nmap_xml(XML, "scan.xml", true).unwrap();
+        assert_eq!(r.skipped_open_ports, 0);
     }
 
     #[test]

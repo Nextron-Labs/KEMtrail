@@ -150,7 +150,8 @@ pub fn analyze_chain(chain: &[Vec<u8>]) -> Vec<CertInfo> {
                 issuer: cert.issuer().to_string(),
                 not_before: fmt_time(&cert.validity().not_before),
                 not_after: fmt_time(&not_after),
-                days_remaining: (not_after.timestamp() - now) / 86400,
+                // Floor division: a certificate that expired an hour ago is -1, not 0.
+                days_remaining: (not_after.timestamp() - now).div_euclid(86400),
                 public_key: key,
                 signature_algorithm: sig_name,
                 signature_kind: sig_kind,
