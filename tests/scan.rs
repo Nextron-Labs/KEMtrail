@@ -292,3 +292,23 @@ async fn report_serializes_with_evidence_links() {
     assert_eq!(csv.lines().count(), 2);
     assert!(csv.contains("pq_with_classical_fallback"));
 }
+
+#[tokio::test]
+async fn mlkem_only_server_refuses_browser_like_clients() {
+    let addr =
+        tls_server(ServerSpec { groups: vec![kemtrail::tls::codepoints::group::MLKEM768], tls13: true, tls12: false })
+            .await;
+    let r = scan_with(addr, Protocol::Tls, settings(3000), Some(Policy::Hybrid)).await;
+    let kx = &r.key_exchange;
+    assert_eq!(kx.status, KxStatus::PqRequired, "{}", kx.summary);
+    assert_eq!(kx.modern_client, kemtrail::assess::ModernClient::RefusedKeyExchange);
+    // The fallback handshake completes with the group the server accepts.
+    assert_eq!(opt(&r, "MLKEM768").strength, Some(EvidenceStrength::CompletedHandshake));
+    assert!(finding_ids(&r).contains(&"KT-TLS-KX-MODERN-CLIENT-REJECTED".into()));
+    // Browser-like clients cannot connect, so the hybrid policy fails (KT-6).
+    assert_eq!(r.policy.as_ref().unwrap().verdict, Verdict::Fail);
+    // The certificate is still assessed, and ML-DSA was tested with a group
+    // the server accepts.
+    assert_eq!(r.authentication.status, AuthStatus::Classical);
+    assert_eq!(probe(&r, ID_MLDSA).result, ProbeResult::Rejected);
+}

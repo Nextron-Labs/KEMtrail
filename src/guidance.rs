@@ -371,6 +371,25 @@ It still needs long lead times: CAs, clients, HSMs and trust stores all have to 
         references: &[FIPS204, RFC9881, RFC10073, TLS_MLDSA],
     },
     Entry {
+        id: "KT-TLS-AUTH-PQ-ONLY",
+        priority: Priority::Medium,
+        area: Area::Authentication,
+        title: "Only clients that offer ML-DSA can connect",
+        recommendation: "If clients without ML-DSA support must connect (all major browsers today), also serve a classical certificate; otherwise confirm that every client supports ML-DSA.",
+        explanation: "\
+The server completed a handshake only when the client offered ML-DSA signature schemes. A
+browser-like client, which offers only classical signature schemes, was refused even though its key
+exchange groups are accepted. This is a valid choice for private PKIs whose clients all support ML-DSA
+(e.g. OpenSSL 3.5+ based clients). Everywhere else it locks out current browsers and most TLS
+libraries, which do not offer ML-DSA yet.",
+        remediation: "\
+Serve the ML-DSA chain alongside a classical one and let the server choose by the client's
+signature_algorithms, e.g. OpenSSL s_server -cert/-key plus -dcert/-dkey, or two certificate
+directives in nginx/Apache built against OpenSSL 3.5+. Check client support before removing the
+classical chain.",
+        references: &[TLS_MLDSA, RFC9881, FIPS204],
+    },
+    Entry {
         id: "KT-TLS-AUTH-MLDSA-AVAILABLE",
         priority: Priority::Info,
         area: Area::Authentication,

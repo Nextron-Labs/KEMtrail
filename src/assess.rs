@@ -18,8 +18,8 @@ use crate::tls::cert::{CertInfo, analyze_chain};
 use crate::tls::codepoints::{AuthKind, GroupKind, group, group_info, sig_scheme_kind};
 use crate::tls::handshake::TrustCheck;
 use crate::tls::probe::{
-    ID_ALT, ID_CLASSICAL, ID_HRR, ID_MLDSA, ID_MODERN, ID_RSA_KEX, ID_TLS12, Profile, TlsScan, group_probe_id,
-    pq_groups_for,
+    ID_ALT, ID_CLASSICAL, ID_HRR, ID_MLDSA, ID_MODERN, ID_RSA_KEX, ID_TLS12, MODERN_GROUPS, Profile, TlsScan,
+    accepted_groups, group_probe_id, pq_groups_for,
 };
 use crate::tls::wire::TLS13;
 
@@ -128,11 +128,31 @@ pub struct ClassicalPath {
     pub detail: String,
 }
 
+/// What happens to a browser-like client (X25519MLKEM768 + classical groups,
+/// classical signature schemes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModernClient {
+    /// Negotiates PQ/hybrid key exchange.
+    Pq,
+    /// Negotiates classical key exchange.
+    Classical,
+    /// Refused: none of its groups is accepted, though other groups are.
+    RefusedKeyExchange,
+    /// Refused: the server only completes handshakes when ML-DSA signature
+    /// schemes are offered.
+    RefusedAuthentication,
+    /// Refused for a reason KEMtrail could not attribute.
+    Refused,
+    Unknown,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct KxAssessment {
     pub status: KxStatus,
     pub summary: String,
     pub pq_supported: Tri,
+    pub modern_client: ModernClient,
     pub modern_client_negotiates_pq: Tri,
     pub classical_accepted: Tri,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,6 +199,9 @@ pub struct AuthAssessment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handshake_signature_check: Option<String>,
     pub pq_auth_available: Tri,
+    /// Whether clients offering only classical signature schemes can complete
+    /// a handshake.
+    pub classical_auth_available: Tri,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trust: Option<TrustCheck>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -197,6 +220,7 @@ impl AuthAssessment {
             handshake_signature: None,
             handshake_signature_check: None,
             pq_auth_available: Tri::Unknown,
+            classical_auth_available: Tri::Unknown,
             trust: None,
             chain: Vec::new(),
             host_key_algorithms: Vec::new(),
@@ -306,6 +330,7 @@ fn kx_not_assessed(summary: &str) -> KxAssessment {
         status: KxStatus::NotAssessed,
         summary: summary.into(),
         pq_supported: Tri::Unknown,
+        modern_client: ModernClient::Unknown,
         modern_client_negotiates_pq: Tri::Unknown,
         classical_accepted: Tri::Unknown,
         negotiated: None,
@@ -507,8 +532,39 @@ pub fn assess_tls(scan: &TlsScan, profile: Profile) -> Assessment {
         Tri::Unknown
     };
 
-    // What the modern client negotiated.
-    let negotiated = modern_done.and_then(|(v, g)| {
+    // What happens to a browser-like client, and why if it is refused.
+    let mldsa_done = match p(ID_MLDSA).map(|m| (&m.observation, m.result)) {
+        Some((Observation::HandshakeCompleted { version, group: Some(g), .. }, ProbeResult::Accepted)) => {
+            Some((*version, *g))
+        }
+        _ => None,
+    };
+    let accepted = accepted_groups(scan);
+    let modern_groups_accepted = accepted.iter().any(|g| MODERN_GROUPS.contains(g));
+    let classical_sig_handshake = modern_done.is_some() || alt_done.is_some();
+    let modern_groups_refused = tri_of(p(&group_probe_id(group::X25519_MLKEM768))) == Tri::No
+        && match p(ID_CLASSICAL) {
+            Some(r) if r.result == ProbeResult::Rejected => true,
+            // Accepted, but only with a group the browser-like offer lacks.
+            Some(r) if r.result == ProbeResult::Accepted => !modern_groups_accepted,
+            _ => false,
+        };
+    let modern_client = match modern_done {
+        Some((_, Some(g))) if group_info(g.0).kind.is_pq() => ModernClient::Pq,
+        Some((_, Some(_))) => ModernClient::Classical,
+        Some((_, None)) => ModernClient::Unknown,
+        None if tri_of(modern) != Tri::No => ModernClient::Unknown,
+        None if !modern_groups_accepted && modern_groups_refused && !accepted.is_empty() => {
+            ModernClient::RefusedKeyExchange
+        }
+        None if mldsa_done.is_some() && !classical_sig_handshake => ModernClient::RefusedAuthentication,
+        None => ModernClient::Refused,
+    };
+
+    // What the modern client negotiated. If it is refused only because the
+    // server requires ML-DSA, report the key exchange of the ML-DSA handshake,
+    // which offered the same groups first.
+    let mut negotiated = modern_done.and_then(|(v, g)| {
         g.map(|g| Negotiated {
             algorithm: g.to_string(),
             kind: kind_str(group_info(g.0).kind),
@@ -518,13 +574,38 @@ pub fn assess_tls(scan: &TlsScan, profile: Profile) -> Assessment {
             client: None,
         })
     });
+    if modern_client == ModernClient::RefusedAuthentication
+        && let Some((v, g)) = mldsa_done
+        && MODERN_GROUPS.contains(&g.0)
+    {
+        negotiated = Some(Negotiated {
+            algorithm: g.to_string(),
+            kind: kind_str(group_info(g.0).kind),
+            version: Some(v.name()),
+            evidence: ID_MLDSA.into(),
+            strength: EvidenceStrength::CompletedHandshake,
+            client: Some("a client offering the same groups with ML-DSA signature schemes".into()),
+        });
+    }
     let b = match (&negotiated, tls13) {
         (Some(n), _) if group_info(parse_code(&n.algorithm)).kind.is_pq() => Tri::Yes,
         (Some(_), _) => Tri::No,
         (None, Tri::No) => Tri::No,
         _ => Tri::Unknown,
     };
+    match modern_client {
+        ModernClient::RefusedAuthentication => caveats.push(
+            "Browser-like clients are refused because the server only completes handshakes when ML-DSA signature schemes are offered. The key exchange shown comes from a handshake offering the same groups with ML-DSA."
+                .into(),
+        ),
+        ModernClient::Refused => caveats.push(format!(
+            "The browser-like handshake was refused ({}), and the cause could not be attributed to key exchange or signature schemes.",
+            modern.map(|m| m.observation.short()).unwrap_or_default()
+        )),
+        _ => {}
+    }
     if negotiated.is_none()
+        && modern_client != ModernClient::Refused
         && let Some(m) = modern
     {
         caveats.push(format!(
@@ -596,6 +677,7 @@ pub fn assess_tls(scan: &TlsScan, profile: Profile) -> Assessment {
         status,
         summary,
         pq_supported: a,
+        modern_client,
         modern_client_negotiates_pq: b,
         classical_accepted: c,
         negotiated: negotiated.clone(),
@@ -606,7 +688,7 @@ pub fn assess_tls(scan: &TlsScan, profile: Profile) -> Assessment {
     };
 
     // --- Authentication -----------------------------------------------------
-    let auth = assess_tls_auth(scan);
+    let auth = assess_tls_auth(scan, modern_client, classical_sig_handshake);
 
     // --- Findings -----------------------------------------------------------
     let mut f = Vec::new();
@@ -688,14 +770,14 @@ pub fn assess_tls(scan: &TlsScan, profile: Profile) -> Assessment {
         )),
         KxStatus::Inconclusive | KxStatus::NotAssessed => {}
     }
-    // The browser-like offer was explicitly refused although PQ works.
-    if a == Tri::Yes && tri_of(modern) == Tri::No {
+    // The browser-like offer was refused because of its key exchange groups.
+    if modern_client == ModernClient::RefusedKeyExchange {
         let accepted: Vec<String> =
             pq_options.iter().filter(|o| o.supported == Tri::Yes).map(|o| o.name.clone()).collect();
         f.push(finding(
             "KT-TLS-KX-MODERN-CLIENT-REJECTED",
             format!(
-                "A client offering X25519MLKEM768, x25519, secp256r1 and secp384r1 (like current browsers) was refused ({}). The server accepts only {}.",
+                "A client offering X25519MLKEM768, x25519, secp256r1 and secp384r1 (like current browsers) was refused ({}). None of those groups is accepted; the server accepts {}.",
                 modern.map(|m| m.observation.short()).unwrap_or_default(),
                 accepted.join(", ")
             ),
@@ -884,11 +966,28 @@ fn large_hello_suspected(scan: &TlsScan, hrr_group: Option<u16>) -> Option<Strin
     Some(d)
 }
 
-fn assess_tls_auth(scan: &TlsScan) -> AuthAssessment {
-    let (modern_rec, hs_id) = match (scan.modern.as_ref(), scan.alt.as_ref()) {
-        (Some(m), _) if !m.chain.is_empty() => (Some(m), ID_MODERN),
-        (_, Some(a)) if !a.chain.is_empty() => (Some(a), ID_ALT),
-        (m, _) => (m, ID_MODERN),
+fn assess_tls_auth(scan: &TlsScan, modern_client: ModernClient, classical_sig_handshake: bool) -> AuthAssessment {
+    // Prefer handshakes with classical signature schemes (what browsers get);
+    // fall back to the ML-DSA handshake for servers that only complete that.
+    let mldsa_completed =
+        matches!(scan.probe(ID_MLDSA).map(|p| p.result), Some(ProbeResult::Accepted)) && scan.mldsa.is_some();
+    let (modern_rec, hs_id) = match (scan.modern.as_ref(), scan.alt.as_ref(), scan.mldsa.as_ref()) {
+        (Some(m), _, _) if !m.chain.is_empty() => (Some(m), ID_MODERN),
+        (_, Some(a), _) if !a.chain.is_empty() => (Some(a), ID_ALT),
+        (_, _, Some(ml)) if mldsa_completed && !ml.chain.is_empty() => (Some(ml), ID_MLDSA),
+        (m, _, _) => (m, ID_MODERN),
+    };
+    // Classical-signature clients are refused if the browser-like client was
+    // refused for authentication reasons, or if the fallback handshake (an
+    // accepted group with classical signatures) was refused while the ML-DSA
+    // handshake completed.
+    let alt_refused = tri_of(scan.probe(ID_ALT)) == Tri::No;
+    let classical_auth = if classical_sig_handshake {
+        Tri::Yes
+    } else if modern_client == ModernClient::RefusedAuthentication || (mldsa_completed && alt_refused) {
+        Tri::No
+    } else {
+        Tri::Unknown
     };
     let (chain_der, source) = match modern_rec {
         Some(r) if !r.chain.is_empty() => (r.chain.clone(), hs_id),
@@ -906,7 +1005,7 @@ fn assess_tls_auth(scan: &TlsScan) -> AuthAssessment {
     if !source.is_empty() {
         evidence.push(source.into());
     }
-    if mldsa_probe.is_some() {
+    if mldsa_probe.is_some() && source != ID_MLDSA {
         evidence.push(ID_MLDSA.into());
     }
     let Some(leaf) = chain.first() else {
@@ -915,6 +1014,7 @@ fn assess_tls_auth(scan: &TlsScan) -> AuthAssessment {
         );
         a.status = AuthStatus::Unknown;
         a.pq_auth_available = pq_auth;
+        a.classical_auth_available = classical_auth;
         a.evidence = evidence;
         return a;
     };
@@ -946,6 +1046,10 @@ fn assess_tls_auth(scan: &TlsScan) -> AuthAssessment {
             leaf_desc,
             sig_desc.as_ref().map(|s| format!(" (handshake signature {s})")).unwrap_or_default()
         ),
+        AuthStatus::Pq if classical_auth == Tri::No => format!(
+            "Server authenticates with a PQ {leaf_desc} certificate chain{}; clients that offer only classical signature schemes are refused.",
+            sig_desc.as_ref().map(|s| format!(" (handshake signature {s})")).unwrap_or_default()
+        ),
         AuthStatus::Pq => format!("Server authenticates with a PQ {leaf_desc} certificate chain."),
         AuthStatus::Mixed => format!("Certificate chain mixes PQ and classical algorithms (leaf {leaf_desc})."),
         _ => format!("Leaf key algorithm {leaf_desc} is not recognized by KEMtrail."),
@@ -957,6 +1061,7 @@ fn assess_tls_auth(scan: &TlsScan) -> AuthAssessment {
         handshake_signature: sig_desc,
         handshake_signature_check: modern_rec.and_then(|r| r.signature_check.clone()),
         pq_auth_available: pq_auth,
+        classical_auth_available: classical_auth,
         trust,
         chain,
         host_key_algorithms: Vec::new(),
@@ -978,6 +1083,9 @@ fn auth_findings_tls(a: &AuthAssessment) -> Vec<Finding> {
     match a.status {
         AuthStatus::Classical => {
             f.push(finding("KT-TLS-AUTH-CLASSICAL", format!("{}{}", a.summary, trust_note), a.evidence.clone()))
+        }
+        AuthStatus::Pq | AuthStatus::Mixed if a.classical_auth_available == Tri::No => {
+            f.push(finding("KT-TLS-AUTH-PQ-ONLY", a.summary.clone(), a.evidence.clone()))
         }
         AuthStatus::Pq | AuthStatus::Mixed => f.push(finding("KT-TLS-AUTH-PQ", a.summary.clone(), a.evidence.clone())),
         _ => {}
@@ -1115,6 +1223,11 @@ pub fn assess_ssh(scan: &SshScan) -> Assessment {
         status,
         summary,
         pq_supported: a,
+        modern_client: match b {
+            Tri::Yes => ModernClient::Pq,
+            Tri::No => ModernClient::Classical,
+            Tri::Unknown => ModernClient::Unknown,
+        },
         modern_client_negotiates_pq: b,
         classical_accepted: c,
         negotiated: modern.clone(),
@@ -1160,6 +1273,11 @@ pub fn assess_ssh(scan: &SshScan) -> Assessment {
         handshake_signature: used_hk,
         handshake_signature_check: None,
         pq_auth_available: if pq_hk { Tri::Yes } else { Tri::No },
+        classical_auth_available: if all_classical || auth_status == AuthStatus::Mixed {
+            Tri::Yes
+        } else {
+            Tri::Unknown
+        },
         trust: None,
         chain: Vec::new(),
         host_key_algorithms: host_keys,
@@ -1239,5 +1357,148 @@ mod tests {
         assert_eq!(kx_status(Unknown, Unknown, Yes), KxStatus::Inconclusive);
         assert_eq!(kx_status(Unknown, Unknown, Unknown), KxStatus::Inconclusive);
         assert_eq!(kx_status(No, Unknown, Unknown), KxStatus::Inconclusive);
+    }
+
+    // --- Refused browser-like clients (synthetic evidence) -------------------
+
+    use crate::model::{Group, Offer, SigScheme, Suite, Version};
+    use crate::scan::{Policy, Verdict, evaluate_policy};
+    use crate::tls::handshake::Recorded;
+
+    const MLDSA_CERT: &[u8] = include_bytes!("../tests/fixtures/mldsa65-selfsigned.der");
+    const MLDSA65: u16 = 0x0905;
+    const ECDSA_P256: u16 = 0x0403;
+
+    fn rec(id: &str, result: ProbeResult, observation: Observation) -> ProbeRecord {
+        ProbeRecord {
+            id: id.into(),
+            question: String::new(),
+            offer: Offer { engine: "raw".into(), client_hello_bytes: Some(400), ..Default::default() },
+            result,
+            observation,
+            note: None,
+            attempts: 1,
+            duration_ms: 1,
+        }
+    }
+
+    fn alert() -> Observation {
+        Observation::Alert { level: "fatal".into(), description: "handshake_failure".into(), code: 40 }
+    }
+
+    fn hello(g: u16) -> Observation {
+        Observation::ServerHello {
+            version: Version(TLS13),
+            cipher_suite: Suite(0x1301),
+            group: Some(Group(g)),
+            key_share_bytes: None,
+            downgrade_sentinel: None,
+        }
+    }
+
+    fn done(g: u16, sig: u16) -> Observation {
+        Observation::HandshakeCompleted {
+            version: Version(TLS13),
+            cipher_suite: Suite(0x1301),
+            group: Some(Group(g)),
+            signature_scheme: Some(SigScheme(sig)),
+            alpn: None,
+        }
+    }
+
+    fn recorded(chain: Vec<u8>, sig: u16) -> Recorded {
+        Recorded { chain: vec![chain], trust: None, sig_scheme: Some(sig), signature_check: Some("valid".into()) }
+    }
+
+    fn ids(a: &Assessment) -> Vec<&str> {
+        a.findings.iter().map(|f| f.id.as_str()).collect()
+    }
+
+    use ProbeResult::{Accepted, Rejected};
+    const XMLKEM: &str = "tls13-group-x25519mlkem768";
+
+    /// KT-1/KT-2: ML-DSA-only certificate, ordinary groups.
+    #[test]
+    fn mldsa_only_server_is_assessed_and_attributed_to_authentication() {
+        let scan = TlsScan {
+            probes: vec![
+                rec(ID_MODERN, Rejected, alert()),
+                rec(ID_CLASSICAL, Accepted, hello(group::X25519)),
+                rec(XMLKEM, Accepted, hello(group::X25519_MLKEM768)),
+                rec(ID_TLS12, Rejected, alert()),
+                rec(ID_ALT, Rejected, alert()),
+                rec(ID_MLDSA, Accepted, done(group::X25519_MLKEM768, MLDSA65)),
+            ],
+            mldsa: Some(recorded(MLDSA_CERT.to_vec(), MLDSA65)),
+            ..Default::default()
+        };
+        let a = assess_tls(&scan, Profile::Standard);
+        let kx = &a.key_exchange;
+        assert_eq!(kx.modern_client, ModernClient::RefusedAuthentication);
+        assert_eq!(kx.modern_client_negotiates_pq, Yes);
+        let n = kx.negotiated.as_ref().unwrap();
+        assert_eq!((n.algorithm.as_str(), n.evidence.as_str()), ("X25519MLKEM768", ID_MLDSA));
+        assert_eq!(a.authentication.status, AuthStatus::Pq);
+        assert_eq!(a.authentication.leaf_key.as_deref(), Some("ML-DSA-65"));
+        assert_eq!(a.authentication.handshake_signature.as_deref(), Some("mldsa65"));
+        assert_eq!(a.authentication.classical_auth_available, No);
+        assert!(ids(&a).contains(&"KT-TLS-AUTH-PQ-ONLY"), "{:?}", ids(&a));
+        assert!(!ids(&a).contains(&"KT-TLS-KX-MODERN-CLIENT-REJECTED"), "{:?}", ids(&a));
+        // Policies are about key exchange: hybrid passes, classical TLS 1.3 is
+        // still accepted, so pq-only fails.
+        assert_eq!(evaluate_policy(Policy::Hybrid, a.state, kx).verdict, Verdict::Pass);
+        assert_eq!(evaluate_policy(Policy::PqOnly, a.state, kx).verdict, Verdict::Fail);
+    }
+
+    /// KT-6: only MLKEM768 accepted; browser-like clients are refused.
+    #[test]
+    fn mlkem_only_server_refuses_modern_clients_and_fails_policies() {
+        let ec = rcgen::generate_simple_self_signed(vec!["kemtrail.test".into()]).unwrap().cert.der().to_vec();
+        let scan = TlsScan {
+            probes: vec![
+                rec(ID_MODERN, Rejected, alert()),
+                rec(ID_CLASSICAL, Rejected, alert()),
+                rec(XMLKEM, Rejected, alert()),
+                rec("tls13-group-mlkem768", Accepted, hello(group::MLKEM768)),
+                rec(ID_TLS12, Rejected, alert()),
+                rec(ID_ALT, Accepted, done(group::MLKEM768, ECDSA_P256)),
+                rec(ID_MLDSA, Rejected, alert()),
+            ],
+            alt: Some(recorded(ec, ECDSA_P256)),
+            ..Default::default()
+        };
+        let a = assess_tls(&scan, Profile::Standard);
+        let kx = &a.key_exchange;
+        assert_eq!(kx.status, KxStatus::PqRequired);
+        assert_eq!(kx.modern_client, ModernClient::RefusedKeyExchange);
+        assert!(ids(&a).contains(&"KT-TLS-KX-MODERN-CLIENT-REJECTED"));
+        assert!(!ids(&a).contains(&"KT-TLS-AUTH-PQ-ONLY"));
+        assert_eq!(a.authentication.status, AuthStatus::Classical);
+        assert_eq!(a.authentication.classical_auth_available, Yes);
+        for policy in [Policy::Hybrid, Policy::PqOnly] {
+            assert_eq!(evaluate_policy(policy, a.state, kx).verdict, Verdict::Fail, "{policy:?}");
+        }
+    }
+
+    /// A refusal that is neither about groups nor about ML-DSA is not
+    /// attributed to either.
+    #[test]
+    fn unexplained_refusal_is_not_blamed_on_key_exchange() {
+        let scan = TlsScan {
+            probes: vec![
+                rec(ID_MODERN, Rejected, alert()),
+                rec(ID_CLASSICAL, Accepted, hello(group::X25519)),
+                rec(XMLKEM, Accepted, hello(group::X25519_MLKEM768)),
+                rec(ID_ALT, Rejected, alert()),
+                rec(ID_MLDSA, Rejected, alert()),
+            ],
+            ..Default::default()
+        };
+        let a = assess_tls(&scan, Profile::Standard);
+        assert_eq!(a.key_exchange.modern_client, ModernClient::Refused);
+        assert!(!ids(&a).contains(&"KT-TLS-KX-MODERN-CLIENT-REJECTED"));
+        assert!(!ids(&a).contains(&"KT-TLS-AUTH-PQ-ONLY"));
+        assert!(a.key_exchange.caveats.iter().any(|c| c.contains("could not be attributed")));
+        assert_eq!(evaluate_policy(Policy::Hybrid, a.state, &a.key_exchange).verdict, Verdict::Unknown);
     }
 }

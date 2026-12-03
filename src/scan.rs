@@ -9,7 +9,7 @@ use futures::StreamExt;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
-use crate::assess::{self, AuthAssessment, Finding, KxAssessment, KxStatus, Priority, TargetState};
+use crate::assess::{self, AuthAssessment, Finding, KxAssessment, ModernClient, Priority, TargetState};
 use crate::model::{ProbeRecord, Tri};
 use crate::ssh;
 use crate::target::{Protocol, Target};
@@ -18,9 +18,9 @@ use crate::tls::probe::{self, Endpoint, Profile, Settings};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum Policy {
-    /// Modern clients must negotiate hybrid/PQ key exchange.
+    /// Browser-like clients must negotiate hybrid/PQ key exchange.
     Hybrid,
-    /// Hybrid/PQ negotiated and classical-only key exchange rejected.
+    /// Hybrid, and classical-only key exchange must be refused.
     PqOnly,
 }
 
@@ -41,25 +41,27 @@ pub struct PolicyResult {
 }
 
 pub fn evaluate_policy(policy: Policy, state: TargetState, kx: &KxAssessment) -> PolicyResult {
-    use KxStatus::*;
-    let (verdict, reason) = if state != TargetState::Assessed {
-        (Verdict::Unknown, "target was not assessed".to_string())
+    // Both policies are about key exchange as seen by a browser-like client;
+    // pq-only additionally requires that classical-only clients are refused.
+    let b = kx.modern_client_negotiates_pq;
+    let c = kx.classical_accepted;
+    let (verdict, reason): (Verdict, String) = if state != TargetState::Assessed {
+        (Verdict::Unknown, "target was not assessed".into())
+    } else if kx.modern_client == ModernClient::RefusedKeyExchange {
+        (
+            Verdict::Fail,
+            "clients offering X25519MLKEM768 and classical groups (like current browsers) are refused: none of their groups is accepted"
+                .into(),
+        )
+    } else if kx.pq_supported == Tri::No {
+        (Verdict::Fail, "no tested PQ or hybrid group is accepted".into())
     } else {
-        match (policy, kx.status) {
-            (Policy::Hybrid, PqRequired | PqWithClassicalFallback | PqNegotiated) => {
-                (Verdict::Pass, "hybrid/PQ key exchange is negotiated".into())
-            }
-            (Policy::Hybrid, PqSupportedNotPreferred | ClassicalOnly | ClassicalNegotiated) => {
-                (Verdict::Fail, "modern clients negotiate classical key exchange".into())
-            }
-            (Policy::PqOnly, PqRequired) => {
-                (Verdict::Pass, "PQ key exchange negotiated and classical-only offers rejected".into())
-            }
-            (Policy::PqOnly, PqSupportedNotPreferred | ClassicalOnly | ClassicalNegotiated) => {
-                (Verdict::Fail, "modern clients negotiate classical key exchange".into())
-            }
-            (Policy::PqOnly, _) if kx.classical_accepted == Tri::Yes => {
-                (Verdict::Fail, "classical-only key exchange is still accepted".into())
+        match (policy, b, c) {
+            (_, Tri::No, _) => (Verdict::Fail, "modern clients negotiate classical key exchange".into()),
+            (Policy::Hybrid, Tri::Yes, _) => (Verdict::Pass, "modern clients negotiate hybrid/PQ key exchange".into()),
+            (Policy::PqOnly, _, Tri::Yes) => (Verdict::Fail, "classical-only key exchange is still accepted".into()),
+            (Policy::PqOnly, Tri::Yes, Tri::No) => {
+                (Verdict::Pass, "hybrid/PQ key exchange negotiated and classical-only offers rejected".into())
             }
             _ => (Verdict::Unknown, "the evidence does not settle this policy".into()),
         }
