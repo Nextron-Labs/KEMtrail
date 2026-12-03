@@ -119,7 +119,7 @@ struct ScanArgs {
     #[arg(short = 'f', long, value_enum, default_value = "text")]
     format: Format,
 
-    /// Also write the report to FILE; format from extension (.json, .jsonl, .csv, .txt). Repeatable.
+    /// Also write the report to FILE; format from extension (.html, .json, .jsonl, .csv, .txt). Repeatable.
     #[arg(short = 'o', long = "output", value_name = "FILE")]
     outputs: Vec<PathBuf>,
 
@@ -200,8 +200,9 @@ async fn run_scan(a: ScanArgs) -> Result<i32> {
     }
     let mut outputs = Vec::new();
     for p in &a.outputs {
-        let f = Format::from_path(&p.to_string_lossy())
-            .with_context(|| format!("cannot infer format from {}; use .json, .jsonl, .csv or .txt", p.display()))?;
+        let f = Format::from_path(&p.to_string_lossy()).with_context(|| {
+            format!("cannot infer format from {}; use .html, .json, .jsonl, .csv or .txt", p.display())
+        })?;
         outputs.push((p.clone(), f));
     }
     let settings = Settings {

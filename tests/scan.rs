@@ -312,3 +312,62 @@ async fn mlkem_only_server_refuses_browser_like_clients() {
     assert_eq!(r.authentication.status, AuthStatus::Classical);
     assert_eq!(probe(&r, ID_MLDSA).result, ProbeResult::Rejected);
 }
+
+/// The HTML report covers every target, every finding and the policy, and
+/// every in-page link points at an element that exists.
+#[tokio::test]
+async fn html_report_links_and_content() {
+    let hybrid = tls_server(ServerSpec { groups: vec![HYBRID, X25519], tls13: true, tls12: true }).await;
+    let classical = tls_server(ServerSpec { groups: vec![X25519, P256], tls13: true, tls12: true }).await;
+    let ssh = ssh_server(&["mlkem768x25519-sha256", "curve25519-sha256"], &["ssh-ed25519"], 1120).await;
+    let report = scan::run(
+        vec![
+            target(hybrid, Protocol::Tls),
+            target(classical, Protocol::Tls),
+            target(ssh, Protocol::Ssh),
+            target(closed_port(), Protocol::Tls),
+        ],
+        ScanOptions { settings: settings(3000), concurrency: 16, policy: Some(Policy::Hybrid) },
+        |_, _, _| {},
+    )
+    .await;
+    let html = kemtrail::report::render(
+        &report,
+        kemtrail::report::Format::Html,
+        &kemtrail::report::Style { color: false, verbose: true },
+    );
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    for needle in [
+        "PQ + CLASSICAL FALLBACK",
+        "CLASSICAL ONLY",
+        "NOT ASSESSED",
+        "X25519MLKEM768",
+        "mlkem768x25519-sha256",
+        "<strong>2 of 4</strong>",
+        "<strong>2 passed</strong>, 1 failed, 1 unconfirmed",
+    ] {
+        assert!(html.contains(needle), "missing {needle:?}");
+    }
+    for (i, t) in report.targets.iter().enumerate() {
+        assert!(html.contains(&format!("id=\"t-{i}\"")));
+        for f in &t.findings {
+            assert!(html.contains(&format!("id=\"f-{}\"", f.id.to_ascii_lowercase())), "{}", f.id);
+        }
+    }
+    let ids: std::collections::HashSet<&str> =
+        html.match_indices(" id=\"").map(|(p, _)| html[p + 5..].split('"').next().unwrap()).collect();
+    for (p, _) in html.match_indices("href=\"#") {
+        let id = html[p + 7..].split('"').next().unwrap();
+        assert!(ids.contains(id), "dangling link #{id}");
+    }
+    // No blanket safety claims in KEMtrail's own text; link targets (third-party
+    // URLs) are left out.
+    let lower: String = html
+        .to_lowercase()
+        .split("href=\"")
+        .enumerate()
+        .map(|(i, s)| if i == 0 { s } else { s.split_once('"').map_or(s, |(_, rest)| rest) })
+        .collect();
+    assert!(lower.contains("post-quantum readiness report"));
+    assert!(!lower.contains("quantum safe") && !lower.contains("quantum-safe") && !lower.contains("quantum-proof"));
+}

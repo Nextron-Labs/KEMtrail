@@ -3,6 +3,18 @@
 All notable changes to KEMtrail. The release workflow publishes the section
 for the tagged version as the GitHub release notes.
 
+## [Unreleased]
+
+### Added
+
+- **HTML report.** `-o report.html` (or `-f html`) writes a self-contained
+  report to hand to colleagues and management: an overview with status counts
+  and key points in plain language, findings grouped by ID with the affected
+  services and how to fix them, a results table, and per-service details with
+  the probe evidence. One file, no external resources, print-friendly. Values
+  from scanned servers are escaped, and a Content-Security-Policy allows only
+  the page's own script.
+
 ## [0.2.0] - 2026-12-03
 
 Fixes from external testing of v0.1.0. Two behaviour changes may affect CI
