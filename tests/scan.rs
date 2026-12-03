@@ -67,6 +67,8 @@ async fn classical_only() {
     assert_eq!(probe(&r, ID_HRR).result, ProbeResult::Skipped);
     let ids = finding_ids(&r);
     assert_eq!(ids[0], "KT-TLS-KX-CLASSICAL", "highest priority first: {ids:?}");
+    // Hermes I2: TLS 1.2 acceptance is a finding here too, as on PQ-capable servers.
+    assert!(ids.contains(&"KT-TLS12-ACCEPTED".into()), "{ids:?}");
 }
 
 #[tokio::test]
@@ -75,6 +77,7 @@ async fn tls12_only_server() {
     let r = scan_one(addr, Protocol::Tls, 3000).await;
     assert_eq!(r.key_exchange.status, KxStatus::ClassicalOnly, "{}", r.key_exchange.summary);
     assert!(finding_ids(&r).contains(&"KT-TLS-NO-TLS13".into()));
+    assert!(!finding_ids(&r).contains(&"KT-TLS12-ACCEPTED".into()), "covered by KT-TLS-NO-TLS13");
     // PQ groups are unavailable because TLS 1.3 is, not because of a guess.
     assert!(opt(&r, "X25519MLKEM768").detail.contains("TLS 1.3 is not available"));
     // No TLS 1.3 handshake to compare against, so no ML-DSA probe.

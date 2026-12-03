@@ -296,14 +296,57 @@ pub fn text_header(report: &ScanReport) -> String {
     )
 }
 
+/// Widest target label the summary shows in full. Longer labels are shortened
+/// with a visible ellipsis, never cut silently.
+const SUMMARY_LABEL_MAX: usize = 64;
+
+/// Fit `s` into `w` characters. Labels that are too long keep their start
+/// (host or address) and end (port, SNI) around an ellipsis.
+fn fit(s: &str, w: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= w {
+        return s.to_string();
+    }
+    let keep = w.saturating_sub(1);
+    let tail = keep / 2;
+    let head = keep - tail;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('\u{2026}');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+/// The IP address a target was assessed at (without the port).
+pub(crate) fn assessed_ip(t: &TargetReport) -> Option<String> {
+    let a = t.address.as_deref()?;
+    Some(a.parse::<std::net::SocketAddr>().map(|s| s.ip().to_string()).unwrap_or_else(|_| a.to_string()))
+}
+
+/// Summaries get an address column when some target was given by name: its
+/// label does not say which address was assessed (round-robin DNS, several
+/// backends behind one name).
+pub(crate) fn show_addresses(report: &ScanReport) -> bool {
+    report.targets.iter().any(|t| t.address.is_some() && t.target.host.parse::<std::net::IpAddr>().is_err())
+}
+
 pub fn text_summary(report: &ScanReport, st: &Style) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "{}", st.bold("Summary"));
-    let w = report.targets.iter().map(|t| t.target.display().len()).max().unwrap_or(6).clamp(6, 48);
+    let w = report
+        .targets
+        .iter()
+        .map(|t| t.target.display().chars().count())
+        .max()
+        .unwrap_or(6)
+        .clamp(6, SUMMARY_LABEL_MAX);
+    let addresses = show_addresses(report);
+    let aw = report.targets.iter().filter_map(assessed_ip).map(|a| a.len()).max().unwrap_or(0).clamp(7, 39);
+    let address_cell = |a: &str| if addresses { format!("{a:<aw$}  ") } else { String::new() };
     let _ = writeln!(
         s,
-        "  {:<w$}  {:<28} {:<22} {:<10} {:<10}{}",
+        "  {:<w$}  {}{:<28} {:<22} {:<10} {:<10}{}",
         "TARGET",
+        address_cell("ADDRESS"),
         "KEY EXCHANGE",
         "NEGOTIATED",
         "CLASSICAL",
@@ -326,18 +369,16 @@ pub fn text_summary(report: &ScanReport, st: &Style) -> String {
                 format!(" {}", st.c(code, text))
             })
             .unwrap_or_default();
-        let mut name = t.target.display();
-        if name.len() > w {
-            name.truncate(w);
-        }
+        let name = fit(&t.target.display(), w);
         let label = kx.status.label();
         let pad = 28usize.saturating_sub(label.len());
         let alabel = t.authentication.status.label();
         let apad = 10usize.saturating_sub(alabel.len());
         let _ = writeln!(
             s,
-            "  {:<w$}  {}{} {:<22} {:<10} {}{}{}",
+            "  {:<w$}  {}{}{} {:<22} {:<10} {}{}{}",
             name,
+            address_cell(&assessed_ip(t).unwrap_or_else(|| "-".into())),
             st.kx(kx.status),
             " ".repeat(pad),
             neg,
@@ -487,6 +528,124 @@ pub fn render(report: &ScanReport, f: Format, st: &Style) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assess::{self, TargetState};
+    use crate::scan::{SettingsSummary, Summary, ToolInfo};
+    use crate::target::{Protocol, Target};
+    use crate::tls::probe::Profile;
+
+    fn tls_target(host: &str, sni: Option<&str>) -> Target {
+        Target {
+            input: host.into(),
+            host: host.into(),
+            port: 443,
+            protocol: Protocol::Tls,
+            sni: sni.map(str::to_string),
+            address: None,
+            source: "test".into(),
+        }
+    }
+
+    /// A report with one not-assessed entry per target (enough for layout tests).
+    fn report_for(targets: Vec<(Target, Option<&str>)>) -> ScanReport {
+        let targets = targets
+            .into_iter()
+            .enumerate()
+            .map(|(index, (target, address))| {
+                let a = assess::not_assessed(TargetState::Unreachable, "KT-TARGET-UNREACHABLE", "refused".into());
+                TargetReport {
+                    target,
+                    address: address.map(str::to_string),
+                    state: a.state,
+                    duration_ms: 0,
+                    key_exchange: a.key_exchange,
+                    authentication: a.authentication,
+                    findings: a.findings,
+                    policy: None,
+                    server_banner: None,
+                    probes: Vec::new(),
+                    index,
+                }
+            })
+            .collect::<Vec<_>>();
+        ScanReport {
+            tool: ToolInfo { name: "kemtrail", version: "0.0.0" },
+            started_at: "2026-12-03T00:00:00Z".into(),
+            duration_ms: 0,
+            settings: SettingsSummary {
+                profile: Profile::Standard,
+                concurrency: 1,
+                per_target: 1,
+                connect_timeout_ms: 1000,
+                io_timeout_ms: 1000,
+                retries: 0,
+                policy: None,
+            },
+            summary: Summary { targets: targets.len(), not_assessed: targets.len(), ..Default::default() },
+            targets,
+        }
+    }
+
+    const PLAIN: Style = Style { color: false, verbose: false };
+
+    /// Hermes I1: an IP target with an SNI override was cut at 48 characters,
+    /// in the middle of the name.
+    #[test]
+    fn summary_shows_sni_labels_in_full() {
+        let r = report_for(vec![
+            (tls_target("192.0.2.130", Some("support.customer-services.example")), None),
+            (tls_target("www.example.com", None), None),
+        ]);
+        let s = text_summary(&r, &PLAIN);
+        assert!(s.contains("192.0.2.130:443 [sni support.customer-services.example]  NOT ASSESSED"), "{s}");
+        // Columns stay aligned: both rows start the status at the same position.
+        let col = |needle: &str| s.lines().find(|l| l.contains(needle)).unwrap().find("NOT ASSESSED").unwrap();
+        assert_eq!(col("192.0.2.130"), col("www.example.com"));
+    }
+
+    #[test]
+    fn summary_shortens_very_long_labels_visibly() {
+        let host = format!("{}.example.com", "a".repeat(80));
+        let r = report_for(vec![(tls_target(&host, None), None)]);
+        let s = text_summary(&r, &PLAIN);
+        let line = s.lines().find(|l| l.contains("NOT ASSESSED")).unwrap();
+        assert!(line.contains('\u{2026}'), "{line}");
+        assert!(line.contains(".example.com:443  NOT ASSESSED"), "end of the label is kept: {line}");
+    }
+
+    /// Hermes I5: with round-robin names the summary must say which address
+    /// was assessed.
+    #[test]
+    fn summary_shows_assessed_address_for_names() {
+        let r = report_for(vec![
+            (tls_target("support.example.com", None), Some("192.0.2.130:443")),
+            (tls_target("192.0.2.9", None), Some("192.0.2.9:443")),
+            (tls_target("v6.example.com", None), Some("[2001:db8::1]:443")),
+            (tls_target("unresolved.example.com", None), None),
+        ]);
+        let s = text_summary(&r, &PLAIN);
+        let row = |needle: &str| s.lines().find(|l| l.contains(needle)).unwrap().to_string();
+        assert!(row("TARGET").contains("ADDRESS"), "{s}");
+        assert!(row("support.example.com").contains("192.0.2.130 "), "{s}");
+        assert!(row("v6.example.com").contains("2001:db8::1 "), "{s}");
+        assert!(row("unresolved.example.com").contains(" - "), "{s}");
+        let col = |needle: &str| row(needle).find("NOT ASSESSED").unwrap();
+        assert_eq!(col("support.example.com"), col("v6.example.com"));
+        assert_eq!(col("support.example.com"), col("192.0.2.9:443"));
+    }
+
+    #[test]
+    fn summary_without_names_has_no_address_column() {
+        let r = report_for(vec![(tls_target("192.0.2.9", None), Some("192.0.2.9:443"))]);
+        assert!(!text_summary(&r, &PLAIN).contains("ADDRESS"));
+    }
+
+    #[test]
+    fn fit_keeps_start_and_end() {
+        assert_eq!(fit("abcdefghij", 5), "ab\u{2026}ij");
+        assert_eq!(fit("short", 10), "short");
+        assert_eq!(fit("h\u{e9}h\u{e9}h\u{e9}h\u{e9}", 5), "h\u{e9}\u{2026}h\u{e9}");
+        assert_eq!(fit("abcdefghij", 5).chars().count(), 5);
+    }
 
     #[test]
     fn csv_escaping_and_formula_guard() {

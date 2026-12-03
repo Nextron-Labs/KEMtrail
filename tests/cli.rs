@@ -116,3 +116,33 @@ async fn html_output_file() {
     assert!(html.contains("Post-quantum readiness report"));
     assert!(!html.contains("src=\"http") && !html.contains("<link"), "no external resources");
 }
+
+/// Hermes I3: with --ordered, streamed JSONL follows the input order even
+/// when an earlier target finishes last.
+#[tokio::test(flavor = "multi_thread")]
+async fn ordered_jsonl_follows_input_order() {
+    let slow = tarpit_server().await;
+    let fast = tls_server(ServerSpec { groups: vec![HYBRID, X25519], tls13: true, tls12: true }).await;
+    let o = run(vec![
+        "scan".into(),
+        "-q".into(),
+        "-f".into(),
+        "jsonl".into(),
+        "--ordered".into(),
+        "--sni".into(),
+        "localhost".into(),
+        "-t".into(),
+        "1".into(),
+        "--retries".into(),
+        "0".into(),
+        slow.to_string(),
+        fast.to_string(),
+    ])
+    .await;
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let ports: Vec<u64> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["target"]["port"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ports, vec![u64::from(slow.port()), u64::from(fast.port())]);
+}
