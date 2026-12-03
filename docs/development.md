@@ -20,6 +20,16 @@ python3 scripts/terminal-svg.py summary.ansi docs/images/screenshot-summary.svg 
 
 `scripts/terminal-svg.py` turns ANSI-colored output into an SVG terminal window; it has no dependencies.
 
+The HTML report screenshot is the top of `report.html` from the same lab, rendered by WebKit on macOS in a browser-window frame:
+
+```bash
+kemtrail scan --nmap lab.xml --require hybrid -q -o lab/report.html
+cp scripts/screenshot-frame.html lab/frame.html
+(cd lab && python3 -m http.server 8765 --bind 127.0.0.1) &
+swift scripts/page-screenshot.swift http://127.0.0.1:8765/frame.html shot.png 1330 1154 1
+sips -Z 1800 shot.png --out docs/images/screenshot-html-report.png
+```
+
 ## Releasing
 
 Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) when a version tag is pushed:

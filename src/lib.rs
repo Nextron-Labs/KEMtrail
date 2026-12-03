@@ -5,6 +5,7 @@
 
 pub mod assess;
 pub mod guidance;
+pub mod html;
 pub mod import;
 pub mod model;
 pub mod net;

@@ -1,4 +1,4 @@
-//! Output renderers: text (people), JSON / JSONL / CSV (automation).
+//! Output renderers: text and HTML (people), JSON / JSONL / CSV (automation).
 
 use std::fmt::Write as _;
 
@@ -8,10 +8,16 @@ use crate::scan::{ScanReport, TargetReport, Verdict};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
+    /// Text per target and a summary table
     Text,
+    /// Full report with every probe
     Json,
+    /// One target per line, streamed
     Jsonl,
+    /// One row per target
     Csv,
+    /// Self-contained HTML report to share
+    Html,
 }
 
 impl Format {
@@ -23,6 +29,8 @@ impl Format {
             Some(Format::Json)
         } else if l.ends_with(".csv") {
             Some(Format::Csv)
+        } else if l.ends_with(".html") || l.ends_with(".htm") {
+            Some(Format::Html)
         } else if l.ends_with(".txt") || l.ends_with(".log") {
             Some(Format::Text)
         } else {
@@ -261,7 +269,7 @@ pub fn expiry_text(days: i64) -> String {
     }
 }
 
-fn short_path(p: &str) -> &str {
+pub(crate) fn short_path(p: &str) -> &str {
     if p.starts_with("TLS 1.3") {
         "TLS 1.3"
     } else if p.starts_with("TLS 1.2 static RSA") {
@@ -467,6 +475,7 @@ pub fn render(report: &ScanReport, f: Format, st: &Style) -> String {
         Format::Json => json(report),
         Format::Jsonl => jsonl(report),
         Format::Csv => csv(report),
+        Format::Html => crate::html::render(report),
     }
 }
 
@@ -487,6 +496,8 @@ mod tests {
         assert_eq!(Format::from_path("out.JSON"), Some(Format::Json));
         assert_eq!(Format::from_path("out.jsonl"), Some(Format::Jsonl));
         assert_eq!(Format::from_path("out.csv"), Some(Format::Csv));
+        assert_eq!(Format::from_path("report.html"), Some(Format::Html));
+        assert_eq!(Format::from_path("REPORT.HTM"), Some(Format::Html));
         assert_eq!(Format::from_path("out.bin"), None);
     }
 

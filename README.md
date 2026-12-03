@@ -44,8 +44,8 @@ cargo install --path .
 kemtrail scan www.example.com
 kemtrail scan smtp://mail.example.com ssh://bastion.example.com
 
-# Import nmap/masscan results, save a JSON report (also JSONL, CSV)
-kemtrail scan --nmap scan.xml -o report.json
+# Import nmap/masscan results, save an HTML report to share (also JSON, JSONL, CSV)
+kemtrail scan --nmap scan.xml -o report.html
 
 # CI gate: exit 0 = pass, 2 = fail, 3 = unconfirmed
 kemtrail scan api.example.com --require hybrid
@@ -60,6 +60,12 @@ More: [Usage, options and output formats](docs/usage.md)
 
 <p align="center">
   <img src="docs/images/screenshot-target.svg" alt="KEMtrail result for a classical-only TLS endpoint, with findings and recommended fixes">
+</p>
+
+For colleagues and management, `-o report.html` writes a single HTML file: an overview, what to change for each finding, and the evidence for every service.
+
+<p align="center">
+  <img src="docs/images/screenshot-html-report.png" width="900" alt="KEMtrail HTML report: overview cards with key exchange status counts, key points in plain language, and the most urgent findings with what to do">
 </p>
 
 ## What it checks

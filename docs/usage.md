@@ -52,6 +52,9 @@ kemtrail scan -i targets.txt
 nmap -sV -p 22,25,443,465,587,993,995,8443 -oX scan.xml 10.0.0.0/24
 kemtrail scan --nmap scan.xml       # skipped ports are reported; --nmap-all-open scans them as TLS
 
+# HTML report to share; the terminal still shows the text output
+kemtrail scan --nmap scan.xml -o report.html
+
 # Machine-readable output; stdout format plus extra report files
 kemtrail scan -i targets.txt -f jsonl > results.jsonl
 kemtrail scan -i targets.txt -o report.json -o report.csv
@@ -90,6 +93,7 @@ Run `kemtrail scan --help` for the full list.
 ## Output formats
 
 - **text** (default): one block per target, then a summary table. Shows probe details with `-v`. With several targets, blocks are printed in completion order.
+- **html**: a report for people who don't read JSON: an overview with status counts and key points in plain language, findings grouped by ID with the affected services and how to fix them, a results table, and per service the assessment and the probe evidence (collapsed). It is one self-contained file with no external resources, prints cleanly, and expands all sections when printed. Every value from the scanned servers is escaped, and a Content-Security-Policy allows only the page's own script.
 - **json**: the full report: tool version, settings, summary counts, and per target the assessment, findings (with evidence probe IDs and references) and every probe record (offer, result, observation, note, attempts, timing).
 - **jsonl**: one target per line, streamed as targets complete (SIEM and pipeline friendly).
 - **csv**: one row per target with the key columns (status, negotiated group, PQ options supported/rejected/unknown, TLS 1.2, RSA key exchange, authentication, policy, finding IDs).

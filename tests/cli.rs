@@ -91,3 +91,28 @@ async fn policy_exit_codes() {
     assert_eq!(run(scan(classical.to_string())).await.status.code(), Some(2));
     assert_eq!(run(scan(closed_port().to_string())).await.status.code(), Some(3));
 }
+
+/// `-o report.html` writes a self-contained HTML report next to the text output.
+#[tokio::test(flavor = "multi_thread")]
+async fn html_output_file() {
+    let pq = tls_server(ServerSpec { groups: vec![HYBRID, X25519], tls13: true, tls12: true }).await;
+    let dir = std::env::temp_dir().join(format!("kemtrail-html-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("report.html");
+    let o = run(vec![
+        "scan".into(),
+        "-q".into(),
+        "--sni".into(),
+        "localhost".into(),
+        "-o".into(),
+        out.to_string_lossy().into(),
+        pq.to_string(),
+    ])
+    .await;
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("PQ + CLASSICAL FALLBACK"));
+    let html = std::fs::read_to_string(&out).unwrap();
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("Post-quantum readiness report"));
+    assert!(!html.contains("src=\"http") && !html.contains("<link"), "no external resources");
+}
