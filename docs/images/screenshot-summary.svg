@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="973" height="457" viewBox="0 0 973 457">
+<defs><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.3"/></filter><clipPath id="c"><rect x="20" y="20" width="933" height="417" rx="10"/></clipPath></defs>
+<rect x="20" y="20" width="933" height="417" rx="10" fill="#0d1117" filter="url(#s)"/>
+<g clip-path="url(#c)"><rect x="20" y="20" width="933" height="34" fill="#161b22"/><line x1="20" y1="54" x2="953" y2="54" stroke="#30363d"/></g>
+<rect x="20.5" y="20.5" width="932" height="416" rx="10" fill="none" stroke="#30363d"/>
+<circle cx="40" cy="37.0" r="6" fill="#ff5f56"/>
+<circle cx="60" cy="37.0" r="6" fill="#ffbd2e"/>
+<circle cx="80" cy="37.0" r="6" fill="#27c93f"/>
+<text x="486.5" y="41.0" text-anchor="middle" fill="#8b949e" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12">kemtrail</text>
+<g font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#c9d1d9">
+<text x="42" y="83.7" xml:space="preserve"><tspan fill="#3fb950">$</tspan> kemtrail scan --nmap lab.xml --require hybrid</text>
+<text x="42" y="103.2" xml:space="preserve"><tspan fill-opacity="0.6">(per-target details for 6 targets omitted)</tspan></text>
+<text x="42" y="122.7" xml:space="preserve"></text>
+<text x="42" y="142.2" xml:space="preserve"><tspan font-weight="700">Summary</tspan></text>
+<text x="42" y="161.7" xml:space="preserve">  TARGET                          KEY EXCHANGE                 NEGOTIATED             CLASSICAL  AUTH       POLICY</text>
+<text x="42" y="181.2" xml:space="preserve">  web.lab.example:1443            <tspan fill="#3fb950" font-weight="700">PQ + CLASSICAL FALLBACK</tspan>      X25519MLKEM768         yes        <tspan fill="#e3b341" font-weight="700">CLASSICAL</tspan>  <tspan fill="#3fb950">pass</tspan></text>
+<text x="42" y="200.7" xml:space="preserve">  portal.lab.example:8443         <tspan fill="#e3b341" font-weight="700">PQ SUPPORTED, NOT PREFERRED</tspan>  x25519                 yes        <tspan fill="#e3b341" font-weight="700">CLASSICAL</tspan>  <tspan fill="#ff7b72">fail</tspan></text>
+<text x="42" y="220.2" xml:space="preserve">  vault.lab.example:9443          <tspan fill="#3fb950" font-weight="700">PQ REQUIRED</tspan>                  -                      no         <tspan fill="#e3b341" font-weight="700">CLASSICAL</tspan>  <tspan fill="#ff7b72">fail</tspan></text>
+<text x="42" y="239.7" xml:space="preserve">  legacy.lab.example:10443        <tspan fill="#ff7b72" font-weight="700">CLASSICAL ONLY</tspan>               x25519                 yes        <tspan fill="#e3b341" font-weight="700">CLASSICAL</tspan>  <tspan fill="#ff7b72">fail</tspan></text>
+<text x="42" y="259.1" xml:space="preserve">  internal.lab.example:4443       <tspan fill="#3fb950" font-weight="700">PQ + CLASSICAL FALLBACK</tspan>      X25519MLKEM768         yes        <tspan fill="#3fb950" font-weight="700">PQ</tspan>         <tspan fill="#3fb950">pass</tspan></text>
+<text x="42" y="278.6" xml:space="preserve">  bastion.lab.example:2222 (ssh)  <tspan fill="#3fb950" font-weight="700">PQ + CLASSICAL FALLBACK</tspan>      mlkem768x25519-sha256  yes        <tspan fill="#e3b341" font-weight="700">CLASSICAL</tspan>  <tspan fill="#3fb950">pass</tspan></text>
+<text x="42" y="298.1" xml:space="preserve"></text>
+<text x="42" y="317.6" xml:space="preserve">  6 assessed, 0 not assessed, 55 probes, 0.03 s</text>
+<text x="42" y="337.1" xml:space="preserve">  findings: KT-TLS-AUTH-CLASSICAL x4, KT-TLS-KX-CLASSICAL-FALLBACK x2, KT-TLS12-ACCEPTED x2,</text>
+<text x="42" y="356.6" xml:space="preserve">  KT-SSH-AUTH-CLASSICAL x1, KT-SSH-KX-CLASSICAL-FALLBACK x1, KT-TLS-AUTH-PQ-ONLY x1,</text>
+<text x="42" y="376.1" xml:space="preserve">  KT-TLS-KX-CLASSICAL x1, KT-TLS-KX-MODERN-CLIENT-REJECTED x1,</text>
+<text x="42" y="395.6" xml:space="preserve">  KT-TLS-KX-PQ-NOT-PREFERRED x1, KT-TLS12-RSA-KEX x1</text>
+<text x="42" y="415.1" xml:space="preserve">  <tspan fill-opacity="0.6">Details for a finding: kemtrail explain &lt;ID&gt;</tspan></text>
+</g></svg>

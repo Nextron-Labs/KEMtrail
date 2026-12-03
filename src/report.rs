@@ -226,6 +226,28 @@ pub fn text_target(r: &TargetReport, st: &Style) -> String {
     s
 }
 
+/// Wrap a comma-separated list without splitting an item across lines.
+fn wrap_items(prefix: &str, items: &[String], width: usize, indent: &str) -> String {
+    let mut out = String::new();
+    let mut line = prefix.to_string();
+    for (i, item) in items.iter().enumerate() {
+        let piece = if i + 1 < items.len() { format!("{item},") } else { item.clone() };
+        if i > 0 && line.len() + 1 + piece.len() > width {
+            let _ = writeln!(out, "{indent}{line}");
+            line = piece;
+        } else {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(&piece);
+        }
+    }
+    if !line.is_empty() {
+        let _ = writeln!(out, "{indent}{line}");
+    }
+    out
+}
+
 fn plural(n: i64) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -288,13 +310,12 @@ pub fn text_summary(report: &ScanReport, st: &Style) -> String {
             .policy
             .as_ref()
             .map(|p| {
-                format!(
-                    " {}",
-                    serde_json::to_value(p.verdict)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_string))
-                        .unwrap_or_default()
-                )
+                let (code, text) = match p.verdict {
+                    Verdict::Pass => ("32", "pass"),
+                    Verdict::Fail => ("31", "fail"),
+                    Verdict::Unknown => ("90", "unknown"),
+                };
+                format!(" {}", st.c(code, text))
             })
             .unwrap_or_default();
         let mut name = t.target.display();
@@ -332,7 +353,7 @@ pub fn text_summary(report: &ScanReport, st: &Style) -> String {
         let mut v: Vec<_> = sm.findings.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
         let items: Vec<String> = v.iter().map(|(k, n)| format!("{k} x{n}")).collect();
-        s.push_str(&wrap(&format!("findings: {}", items.join(", ")), 90, "  "));
+        s.push_str(&wrap_items("findings:", &items, 90, "  "));
     }
     let _ = writeln!(s, "  {}", st.dim("Details for a finding: kemtrail explain <ID>"));
     s
@@ -476,6 +497,14 @@ mod tests {
         assert_eq!(expiry_text(0), "leaf expires today");
         assert_eq!(expiry_text(-1), "leaf expired 1 day ago");
         assert_eq!(expiry_text(-3), "leaf expired 3 days ago");
+    }
+
+    #[test]
+    fn wrap_items_keeps_items_whole() {
+        let items: Vec<String> = ["KT-AAAA x4", "KT-BBBBBBBB x2", "KT-CC x1"].iter().map(|s| s.to_string()).collect();
+        let w = wrap_items("findings:", &items, 26, "  ");
+        assert_eq!(w, "  findings: KT-AAAA x4,\n  KT-BBBBBBBB x2, KT-CC x1\n");
+        assert!(w.lines().all(|l| !l.trim_end().ends_with("x") && !l.trim_start().starts_with('x')));
     }
 
     #[test]
