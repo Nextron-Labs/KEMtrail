@@ -24,7 +24,8 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  # Superseded PR dry runs are cancelled; tag releases always run to completion.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -98,7 +99,13 @@ jobs:
           "$bin" --version
           "$bin" explain KT-TLS-KX-CLASSICAL > /dev/null
           if [[ "${{ matrix.musl }}" == "true" ]]; then
-            file "$bin" | tee /dev/stderr | grep -q "statically linked"
+            # x86_64 musl binaries are static PIEs ("static-pie linked").
+            info=$(file "$bin")
+            echo "$info"
+            if ! grep -Eq "statically linked|static-pie linked" <<< "$info" || grep -q "dynamically linked" <<< "$info"; then
+              echo "::error::expected a statically linked binary"
+              exit 1
+            fi
           fi
       - name: Package
         id: package
