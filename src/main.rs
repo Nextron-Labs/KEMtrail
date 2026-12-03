@@ -123,6 +123,11 @@ struct ScanArgs {
     #[arg(short = 'o', long = "output", value_name = "FILE")]
     outputs: Vec<PathBuf>,
 
+    /// Print targets on stdout in input order instead of completion order (text and JSONL;
+    /// still streamed). Files written with -o are always in input order.
+    #[arg(long)]
+    ordered: bool,
+
     /// Show probe-level evidence in text output.
     #[arg(short, long)]
     verbose: bool,
@@ -227,20 +232,35 @@ async fn run_scan(a: ScanArgs) -> Result<i32> {
     let stream_jsonl = a.format == Format::Jsonl;
 
     let mut stdout = std::io::stdout().lock();
+    // With --ordered, results that finish early wait here until every earlier
+    // target (in input order) has been printed.
+    let ordered = a.ordered;
+    let mut waiting: std::collections::BTreeMap<usize, String> = std::collections::BTreeMap::new();
+    let mut next = 0usize;
     let report = scan::run(targets, opts, |r, done, total| {
         if progress {
             eprint!("\r\x1b[2K[{done}/{total}] {}", r.target.display());
         }
-        if stream_jsonl {
-            let _ = stdout.write_all(report::jsonl_line(r).as_bytes());
-            let _ = stdout.flush();
+        let out = if stream_jsonl {
+            report::jsonl_line(r)
         } else if stream_text {
             if progress {
                 eprint!("\r\x1b[2K");
             }
-            let _ = stdout.write_all(report::text_target(r, &style).as_bytes());
-            let _ = stdout.flush();
+            report::text_target(r, &style)
+        } else {
+            return;
+        };
+        if ordered {
+            waiting.insert(r.index, out);
+            while let Some(o) = waiting.remove(&next) {
+                let _ = stdout.write_all(o.as_bytes());
+                next += 1;
+            }
+        } else {
+            let _ = stdout.write_all(out.as_bytes());
         }
+        let _ = stdout.flush();
     })
     .await;
     if progress {
