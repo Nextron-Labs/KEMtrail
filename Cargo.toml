@@ -1,0 +1,36 @@
+[package]
+name = "kemtrail"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Assess TLS and SSH services for post-quantum cryptography migration"
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["post-quantum", "tls", "ssh", "ml-kem", "scanner"]
+categories = ["command-line-utilities", "cryptography", "network-programming"]
+
+[dependencies]
+anyhow = "1.0.105"
+aws-lc-rs = "1"
+clap = { version = "4", features = ["derive"] }
+futures = "0.3.34"
+quick-xml = "0.42"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+time = { version = "0.3.55", features = ["formatting", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "io-util", "macros", "sync", "fs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+webpki-roots = "1"
+x509-parser = "0.18"
+
+[dev-dependencies]
+rcgen = "0.14"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
