@@ -6,7 +6,7 @@ use common::*;
 use kemtrail::assess::{AuthStatus, KxStatus, TargetState};
 use kemtrail::model::{EvidenceStrength, ProbeResult, Tri};
 use kemtrail::scan::{self, Policy, ScanOptions, Verdict};
-use kemtrail::target::Protocol;
+use kemtrail::target::{Protocol, TargetOptions, parse_target};
 use kemtrail::tls::probe::{ID_CLASSICAL, ID_HRR, ID_MLDSA, ID_MODERN, ID_RSA_KEX, ID_TLS12, Profile};
 
 fn opt<'a>(r: &'a kemtrail::scan::TargetReport, name: &str) -> &'a kemtrail::assess::AlgSupport {
@@ -370,4 +370,31 @@ async fn html_report_links_and_content() {
         .collect();
     assert!(lower.contains("post-quantum readiness report"));
     assert!(!lower.contains("quantum safe") && !lower.contains("quantum-safe") && !lower.contains("quantum-proof"));
+}
+
+/// Hermes I6: an IPv6 literal target, parsed as the CLI parses it and scanned
+/// end to end over ::1. Skipped where the host has no IPv6 loopback.
+#[tokio::test]
+async fn ipv6_literal_target() {
+    let Some(addr) = tls_server_v6(ServerSpec { groups: vec![HYBRID, X25519], tls13: true, tls12: true }).await else {
+        eprintln!("skipping: no IPv6 loopback");
+        return;
+    };
+    let opts = TargetOptions { protocol: None, default_port: None, sni: Some("localhost".into()) };
+    let t = parse_target(&format!("[::1]:{}", addr.port()), &opts, "cli").unwrap();
+    assert_eq!((t.host.as_str(), t.port), ("::1", addr.port()));
+    let report = scan::run(
+        vec![t],
+        ScanOptions { settings: settings(3000), concurrency: 8, policy: Some(Policy::Hybrid) },
+        |_, _, _| {},
+    )
+    .await;
+    let r = &report.targets[0];
+    assert_eq!(r.state, TargetState::Assessed, "{}", r.key_exchange.summary);
+    assert_eq!(r.key_exchange.status, KxStatus::PqWithClassicalFallback);
+    assert_eq!(r.key_exchange.negotiated.as_ref().unwrap().algorithm, "X25519MLKEM768");
+    assert_eq!(r.address.as_deref(), Some(format!("[::1]:{}", addr.port()).as_str()));
+    assert_eq!(r.policy.as_ref().unwrap().verdict, Verdict::Pass);
+    let text = kemtrail::report::text(&report, &kemtrail::report::Style { color: false, verbose: false });
+    assert!(text.contains(&format!("[::1]:{} [sni localhost]", addr.port())), "{text}");
 }

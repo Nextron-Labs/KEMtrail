@@ -74,6 +74,20 @@ pub async fn tls_server(spec: ServerSpec) -> SocketAddr {
     addr
 }
 
+/// TLS server on the IPv6 loopback; `None` where the host has no IPv6.
+pub async fn tls_server_v6(spec: ServerSpec) -> Option<SocketAddr> {
+    let cfg = server_config(&spec);
+    let l = TcpListener::bind("[::1]:0").await.ok()?;
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            tokio::spawn(serve_tls(cfg.clone(), s));
+        }
+    });
+    Some(addr)
+}
+
 /// SMTP server that offers STARTTLS and then runs a rustls server.
 pub async fn smtp_server(spec: ServerSpec) -> SocketAddr {
     let cfg = server_config(&spec);
