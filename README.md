@@ -104,7 +104,7 @@ Tenable added detection of post-quantum algorithms in TLS and SSH to the Nessus 
 
 **8. It is easy to run anywhere.** One static binary of about 5 MB. No licence, plugin feed, scanner infrastructure or credentials. Runs on a CI runner, a jump host or a laptop.
 
-Use them together: Nmap or masscan for discovery (`kemtrail scan --nmap scan.xml`), your vulnerability scanner for vulnerability management, KEMtrail for the PQ migration picture.
+Use them together: Nmap or masscan for discovery (`kemtrail scan --nmap scan.xml                  # skipped ports are reported; --nmap-all-open scans them as TLS`), your vulnerability scanner for vulnerability management, KEMtrail for the PQ migration picture.
 
 ## Install
 
@@ -163,6 +163,7 @@ kemtrail scan -i targets.txt -f jsonl > results.jsonl
 kemtrail scan -i targets.txt -o report.json -o report.csv
 
 # CI gate: exit 0 = pass, 2 = at least one target fails, 3 = could not confirm
+# (1 = error, including invalid arguments)
 kemtrail scan api.example.com --require hybrid
 kemtrail scan internal.example.com --require pq-only
 
@@ -181,10 +182,10 @@ Main options:
 | Option | Default | Meaning |
 |---|---|---|
 | `--profile quick\|standard\|thorough` | `standard` | Probe set: 4, ~11 or ~13 TLS probes per target (SSH always uses 2). |
-| `-c, --concurrency` | 128 | Maximum simultaneous connections overall. KEMtrail raises its open-file limit if needed. |
-| `--per-target` | 4 | Maximum simultaneous probes against one target. |
+| `-c, --concurrency` | 128 | Maximum simultaneous connections overall (1–4096). KEMtrail raises its open-file limit if needed. |
+| `--per-target` | 4 | Maximum simultaneous probes against one target (1–16). |
 | `--connect-timeout` / `-t, --timeout` | 5 s / 8 s | TCP connect timeout / per-probe protocol timeout. |
-| `--retries` | 1 | Retries for probes that fail at the network level. |
+| `--retries` | 1 | Retries for probes that fail at the network level (0–5). |
 | `--alpn h2,http/1.1` | none | For servers that require ALPN (e.g. gRPC). |
 | `--require hybrid\|pq-only` | none | Policy check and exit code. |
 
