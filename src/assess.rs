@@ -784,7 +784,10 @@ pub fn assess_tls(scan: &TlsScan, profile: Profile) -> Assessment {
             evidence_for(&pq_options, &[ID_MODERN]),
         ));
     }
-    if tls12 == Tri::Yes && status != KxStatus::ClassicalOnly && tls13 != Tri::No {
+    // Reported for every server that also speaks TLS 1.3, including
+    // classical-only ones, so the same fact reads the same across a report.
+    // Servers without TLS 1.3 get KT-TLS-NO-TLS13 instead.
+    if tls12 == Tri::Yes && tls13 != Tri::No {
         let chosen = match tls12_probe.map(|r| &r.observation) {
             Some(Observation::ServerHello { cipher_suite, .. }) => format!(" and chose {cipher_suite}"),
             _ => String::new(),

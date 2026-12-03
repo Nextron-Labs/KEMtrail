@@ -203,7 +203,7 @@ Priority: **low**
 
 **Recommendation:** Keep TLS 1.2 only as long as required clients need it; it cannot carry PQ key exchange.
 
-TLS 1.2 has no standardized post-quantum or hybrid key exchange. Every TLS 1.2 connection uses classical key exchange, even when the server supports hybrid groups in TLS 1.3. TLS 1.3 downgrade protection keeps an active attacker from forcing TLS 1.3-capable clients onto TLS 1.2, so the exposure is limited to clients that only speak TLS 1.2.
+TLS 1.2 has no standardized post-quantum or hybrid key exchange. Every TLS 1.2 connection uses classical key exchange, even when the server supports hybrid groups in TLS 1.3. TLS 1.3 downgrade protection keeps an active attacker from forcing TLS 1.3-capable clients onto TLS 1.2, so the exposure is limited to clients that only speak TLS 1.2. KEMtrail reports this for every server that also speaks TLS 1.3; servers without TLS 1.3 get KT-TLS-NO-TLS13 instead.
 
 **What to change**
 
