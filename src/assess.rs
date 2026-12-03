@@ -804,7 +804,7 @@ fn evidence_for(opts: &[AlgSupport], extra: &[&str]) -> Vec<String> {
 }
 
 fn sort_findings(mut f: Vec<Finding>) -> Vec<Finding> {
-    f.sort_by(|a, b| b.priority.cmp(&a.priority));
+    f.sort_by_key(|x| std::cmp::Reverse(x.priority));
     f
 }
 
