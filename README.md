@@ -78,8 +78,7 @@ Nmap and vulnerability scanners such as Nessus are good at what they are built f
 
 - The hybrid-enabled server and the classical-only server produce identical Nmap output, and every grade is "A".
 - The PQ-only server produces no output at all, which in a report looks the same as "no TLS".
-- Nmap took 2.2–2.5 s for the four ports; KEMtrail took 0.03 s (42 probes). Nmap enumerates every cipher suite per protocol version, which is a different job, so take this as an illustration rather than a benchmark.
-- Newer Nmap releases may report more.
+- A separate benchmark with Nmap 7.92 on Linux saw the same thing (point 4). Newer Nmap releases may report more.
 
 For SSH, Nmap's `ssh2-enum-algos` (with `-sV` on non-standard ports) lists the same KEXINIT data KEMtrail reads. What KEMtrail adds there:
 - classification: PQ vs classical, and ML-KEM vs sntrup761;
@@ -89,7 +88,23 @@ For SSH, Nmap's `ssh2-enum-algos` (with `-sV` on non-standard ports) lists the s
 
 Tenable added detection of post-quantum algorithms in TLS and SSH to the Nessus plugin feed in December 2025 ([changelog](https://www.tenable.com/plugins/nessus/66963/changelog/1.92)). That was not tested here; the remaining points apply either way.
 
-**4. Speed comes from asking less.** About 11 targeted probes per TLS target (4 in `quick`) instead of a full cipher enumeration. Probes are asynchronous with global and per-target concurrency limits, and hosts that answer nothing are abandoned after two probes. Measured: 1000 endpoints in 0.66 s locally and 2.4 s at 100 ms simulated round-trip time (see [Performance](#performance)).
+**4. Speed comes from asking less.** KEMtrail sends about 11 targeted probes per TLS target (4 in `quick`) instead of enumerating every cipher suite. Probes run concurrently, within global and per-target limits, and hosts that answer nothing are abandoned after two probes.
+
+Side-by-side with Nmap 7.92 ([full benchmark and method](docs/BENCHMARK-NMAP.md)). Setup: KEMtrail v0.2.0, Fedora 43, AMD Ryzen AI 9 HX PRO 370, OpenSSL 3.5.9 test servers, medians of up to 10 runs.
+
+| Scenario | KEMtrail | Nmap |
+|---|---|---|
+| One TLS endpoint (local) | **0.03 s**, 11 connections, 7.4 MB | 1.61 s, 44 connections, 29.9 MB (`ssl-enum-ciphers`) |
+| One SSH endpoint (local) | **0.06 s**, 2 connections, 6.2 MB | 0.24 s, 3 connections, 98 MB (`-sV ssh2-enum-algos`) |
+| 100 TLS endpoints (local) | **0.12 s** | 50.1 s (`ssl-enum-ciphers`); 156.5 s (`-sV`) |
+| cloudflare.com:443 (internet) | **0.20 s** | 1.44 s (`ssl-enum-ciphers`) |
+| github.com:22 (internet) | **0.82 s** | 6.58 s (`-sV ssh2-enum-algos`) |
+
+How to read these numbers:
+- **Different jobs.** Nmap enumerates every cipher suite, and `-sV` also identifies services. This compares cost per useful answer, not like-for-like work. Speed only counts on top of output: in this benchmark too, Nmap's output for a hybrid server and a classical-only server was identical.
+- **Local runs have no round-trip time.** Over the internet each connection costs a round trip, and the gap narrows to 7–8×.
+- **Profile choice matters where probes cost timeouts.** One LAN device does not answer ClientHellos that offer only PQ groups it doesn't support. There `quick` took 1.38 s and `standard` 3.78 s (1 vs 7 inconclusive probes). Nmap took 0.11 s because it never sends such ClientHellos, and it says nothing about PQ.
+- **Scale.** KEMtrail's own measurements are under [Performance](#performance): 1000 endpoints in 0.66 s locally, and 2.4 s at 100 ms simulated round-trip time.
 
 **5. It never reports absence it didn't observe.** Every conclusion names the probes behind it, with the raw observation and an evidence strength (completed handshake, server key share, HelloRetryRequest, advertised). A timeout, reset or missing answer is reported as inconclusive, not as "no PQ". The Nmap example above shows why this matters: a missing result means nothing on its own.
 
@@ -104,7 +119,7 @@ Tenable added detection of post-quantum algorithms in TLS and SSH to the Nessus 
 
 **8. It is easy to run anywhere.** One static binary of about 5 MB. No licence, plugin feed, scanner infrastructure or credentials. Runs on a CI runner, a jump host or a laptop.
 
-Use them together: Nmap or masscan for discovery (`kemtrail scan --nmap scan.xml                  # skipped ports are reported; --nmap-all-open scans them as TLS`), your vulnerability scanner for vulnerability management, KEMtrail for the PQ migration picture.
+Use them together: Nmap or masscan for discovery (`kemtrail scan --nmap scan.xml`), your vulnerability scanner for vulnerability management, KEMtrail for the PQ migration picture.
 
 ## Install
 
@@ -156,7 +171,7 @@ kemtrail scan -i targets.txt
 
 # Import from nmap or masscan XML: TLS, SSH and STARTTLS mail ports are picked automatically
 nmap -sV -p 22,25,443,465,587,993,995,8443 -oX scan.xml 10.0.0.0/24
-kemtrail scan --nmap scan.xml
+kemtrail scan --nmap scan.xml       # skipped ports are reported; --nmap-all-open scans them as TLS
 
 # Machine-readable output; stdout format plus extra report files
 kemtrail scan -i targets.txt -f jsonl > results.jsonl
