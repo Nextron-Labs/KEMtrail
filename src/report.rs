@@ -316,6 +316,19 @@ fn fit(s: &str, w: usize) -> String {
     out
 }
 
+/// The IP address a target was assessed at (without the port).
+pub(crate) fn assessed_ip(t: &TargetReport) -> Option<String> {
+    let a = t.address.as_deref()?;
+    Some(a.parse::<std::net::SocketAddr>().map(|s| s.ip().to_string()).unwrap_or_else(|_| a.to_string()))
+}
+
+/// Summaries get an address column when some target was given by name: its
+/// label does not say which address was assessed (round-robin DNS, several
+/// backends behind one name).
+pub(crate) fn show_addresses(report: &ScanReport) -> bool {
+    report.targets.iter().any(|t| t.address.is_some() && t.target.host.parse::<std::net::IpAddr>().is_err())
+}
+
 pub fn text_summary(report: &ScanReport, st: &Style) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "{}", st.bold("Summary"));
@@ -326,10 +339,14 @@ pub fn text_summary(report: &ScanReport, st: &Style) -> String {
         .max()
         .unwrap_or(6)
         .clamp(6, SUMMARY_LABEL_MAX);
+    let addresses = show_addresses(report);
+    let aw = report.targets.iter().filter_map(assessed_ip).map(|a| a.len()).max().unwrap_or(0).clamp(7, 39);
+    let address_cell = |a: &str| if addresses { format!("{a:<aw$}  ") } else { String::new() };
     let _ = writeln!(
         s,
-        "  {:<w$}  {:<28} {:<22} {:<10} {:<10}{}",
+        "  {:<w$}  {}{:<28} {:<22} {:<10} {:<10}{}",
         "TARGET",
+        address_cell("ADDRESS"),
         "KEY EXCHANGE",
         "NEGOTIATED",
         "CLASSICAL",
@@ -359,8 +376,9 @@ pub fn text_summary(report: &ScanReport, st: &Style) -> String {
         let apad = 10usize.saturating_sub(alabel.len());
         let _ = writeln!(
             s,
-            "  {:<w$}  {}{} {:<22} {:<10} {}{}{}",
+            "  {:<w$}  {}{}{} {:<22} {:<10} {}{}{}",
             name,
+            address_cell(&assessed_ip(t).unwrap_or_else(|| "-".into())),
             st.kx(kx.status),
             " ".repeat(pad),
             neg,
@@ -587,6 +605,33 @@ mod tests {
         let line = s.lines().find(|l| l.contains("NOT ASSESSED")).unwrap();
         assert!(line.contains('\u{2026}'), "{line}");
         assert!(line.contains(".example.com:443  NOT ASSESSED"), "end of the label is kept: {line}");
+    }
+
+    /// Hermes I5: with round-robin names the summary must say which address
+    /// was assessed.
+    #[test]
+    fn summary_shows_assessed_address_for_names() {
+        let r = report_for(vec![
+            (tls_target("support.example.com", None), Some("192.0.2.130:443")),
+            (tls_target("192.0.2.9", None), Some("192.0.2.9:443")),
+            (tls_target("v6.example.com", None), Some("[2001:db8::1]:443")),
+            (tls_target("unresolved.example.com", None), None),
+        ]);
+        let s = text_summary(&r, &PLAIN);
+        let row = |needle: &str| s.lines().find(|l| l.contains(needle)).unwrap().to_string();
+        assert!(row("TARGET").contains("ADDRESS"), "{s}");
+        assert!(row("support.example.com").contains("192.0.2.130 "), "{s}");
+        assert!(row("v6.example.com").contains("2001:db8::1 "), "{s}");
+        assert!(row("unresolved.example.com").contains(" - "), "{s}");
+        let col = |needle: &str| row(needle).find("NOT ASSESSED").unwrap();
+        assert_eq!(col("support.example.com"), col("v6.example.com"));
+        assert_eq!(col("support.example.com"), col("192.0.2.9:443"));
+    }
+
+    #[test]
+    fn summary_without_names_has_no_address_column() {
+        let r = report_for(vec![(tls_target("192.0.2.9", None), Some("192.0.2.9:443"))]);
+        assert!(!text_summary(&r, &PLAIN).contains("ADDRESS"));
     }
 
     #[test]

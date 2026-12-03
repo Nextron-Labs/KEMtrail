@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use crate::assess::{AuthStatus, Finding, KxStatus, ModernClient, Priority, TargetState};
 use crate::guidance;
 use crate::model::{ProbeResult, Tri};
-use crate::report::{expiry_text, short_path};
+use crate::report::{assessed_ip, expiry_text, short_path, show_addresses};
 use crate::scan::{ScanReport, TargetReport, Verdict};
 
 const REPO: &str = "https://github.com/Nextron-Labs/KEMtrail";
@@ -424,13 +424,15 @@ fn findings_cell(t: &TargetReport) -> String {
 
 fn results(h: &mut String, r: &ScanReport) {
     let policy = r.settings.policy.is_some();
+    let addresses = show_addresses(r);
     h.push_str(
         "<section id=\"results\">\n<h2>Results by service</h2>\n<div class=\"scroll\"><table class=\"results\">\n",
     );
     let _ = writeln!(
         h,
-        "<thead><tr><th>Service</th><th>Key exchange</th><th>Negotiated</th><th>Classical accepted</th>\
+        "<thead><tr><th>Service</th>{}<th>Key exchange</th><th>Negotiated</th><th>Classical accepted</th>\
          <th>Authentication</th>{}<th>Findings</th></tr></thead>\n<tbody>",
+        if addresses { "<th>Address</th>" } else { "" },
         if policy { "<th>Policy</th>" } else { "" }
     );
     for (i, t) in r.targets.iter().enumerate() {
@@ -449,9 +451,14 @@ fn results(h: &mut String, r: &ScanReport) {
         } else {
             String::new()
         };
+        let addr = if addresses {
+            format!("<td class=\"mono\">{}</td>", esc(&assessed_ip(t).unwrap_or_else(|| "\u{2013}".into())))
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             h,
-            "<tr><td>{}</td><td>{}</td><td class=\"mono\">{}</td><td>{}</td><td>{}</td>{pol}<td>{}</td></tr>",
+            "<tr><td>{}</td>{addr}<td>{}</td><td class=\"mono\">{}</td><td>{}</td><td>{}</td>{pol}<td>{}</td></tr>",
             target_link(r, i),
             badge(kx_tone(kx.status), kx.status.label()),
             esc(neg),
