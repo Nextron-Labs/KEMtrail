@@ -294,6 +294,13 @@ async fn report_serializes_with_evidence_links() {
     let csv = kemtrail::report::csv(&report);
     assert_eq!(csv.lines().count(), 2);
     assert!(csv.contains("pq_with_classical_fallback"));
+    // Hermes I4: CSV carries the same modern-client and classical-auth facts as JSON.
+    let header: Vec<&str> = csv.lines().next().unwrap().split(',').collect();
+    let row: Vec<&str> = csv.lines().nth(1).unwrap().rsplitn(3, ',').collect();
+    assert_eq!(&header[header.len() - 2..], ["modern_client", "classical_auth_available"]);
+    assert_eq!(row[1], t["key_exchange"]["modern_client"].as_str().unwrap());
+    assert_eq!(row[0], t["authentication"]["classical_auth_available"].as_str().unwrap());
+    assert_eq!((row[1], row[0]), ("pq", "yes"));
 }
 
 #[tokio::test]

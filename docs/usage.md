@@ -97,7 +97,7 @@ Run `kemtrail scan --help` for the full list.
 - **html**: a report for people who don't read JSON: an overview with status counts and key points in plain language, findings grouped by ID with the affected services and how to fix them, a results table, and per service the assessment and the probe evidence (collapsed). It is one self-contained file with no external resources, prints cleanly, and expands all sections when printed. Every value from the scanned servers is escaped, and a Content-Security-Policy allows only the page's own script.
 - **json**: the full report: tool version, settings, summary counts, and per target the assessment, findings (with evidence probe IDs and references) and every probe record (offer, result, observation, note, attempts, timing).
 - **jsonl**: one target per line, streamed as targets complete (SIEM and pipeline friendly). Two identical scans can therefore print lines in a different order; for diffs use `--ordered` on stdout, or write the file with `-o report.jsonl`, which is always in input order.
-- **csv**: one row per target with the key columns (status, negotiated group, PQ options supported/rejected/unknown, TLS 1.2, RSA key exchange, authentication, policy, finding IDs).
+- **csv**: one row per target with the key columns (status, negotiated group, PQ options supported/rejected/unknown, TLS 1.2, RSA key exchange, authentication, policy, finding IDs, and at the end `modern_client` and `classical_auth_available`, which tell `refused_key_exchange` apart from `refused_authentication`).
 
 Excerpt of a JSON target:
 

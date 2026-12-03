@@ -455,6 +455,9 @@ const CSV_HEADER: &[&str] = &[
     "policy",
     "findings",
     "summary",
+    // Added in 0.3.0 at the end so existing column positions stay the same.
+    "modern_client",
+    "classical_auth_available",
 ];
 
 fn csv_field(s: &str) -> String {
@@ -503,6 +506,8 @@ pub fn csv(report: &ScanReport) -> String {
             t.policy.as_ref().map(|p| label(serde_json::to_value(p.verdict).unwrap())).unwrap_or_default(),
             t.findings.iter().map(|f| f.id.clone()).collect::<Vec<_>>().join(";"),
             kx.summary.clone(),
+            label(serde_json::to_value(kx.modern_client).unwrap()),
+            t.authentication.classical_auth_available.label().into(),
         ];
         s.push_str(&row.iter().map(|f| csv_field(f)).collect::<Vec<_>>().join(","));
         s.push('\n');
