@@ -1,0 +1,164 @@
+name: Release
+
+# Push a version tag to build and publish a release:
+#   git tag v0.1 && git push origin v0.1
+# The tag must match the version in Cargo.toml (v0.1 == 0.1.0, v0.2.1 == 0.2.1).
+# Tags with a suffix (v0.2.0-rc1) are published as pre-releases.
+#
+# Pull requests that touch this workflow or the Cargo manifests, and manual runs
+# ("Run workflow"), build all artifacts without publishing anything.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  # Superseded PR dry runs are cancelled; tag releases always run to completion.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check version and test
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Determine version
+        id: version
+        shell: bash
+        run: |
+          crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="kemtrail") | .version')
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME#v}"
+            norm="$tag"
+            [[ "$norm" =~ ^[0-9]+\.[0-9]+$ ]] && norm="$norm.0"
+            if [[ "$norm" != "$crate" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $crate. Bump the version in Cargo.toml (and Cargo.lock) first."
+              exit 1
+            fi
+            echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=v$crate-dev.${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+          fi
+      - run: cargo test --locked
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Static Linux binaries (musl): run on any distribution, including Alpine.
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            musl: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            musl: true
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          # Cross-compiled on the Apple Silicon runner; not executed there.
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            cross: true
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Smoke test
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: |
+          bin=target/${{ matrix.target }}/release/kemtrail
+          "$bin" --version
+          "$bin" explain KT-TLS-KX-CLASSICAL > /dev/null
+          if [[ "${{ matrix.musl }}" == "true" ]]; then
+            # x86_64 musl binaries are static PIEs ("static-pie linked").
+            info=$(file "$bin")
+            echo "$info"
+            if ! grep -Eq "statically linked|static-pie linked" <<< "$info" || grep -q "dynamically linked" <<< "$info"; then
+              echo "::error::expected a statically linked binary"
+              exit 1
+            fi
+          fi
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          name="kemtrail-${{ needs.check.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          ext=""
+          [[ "${{ matrix.target }}" == *windows* ]] && ext=".exe"
+          cp "target/${{ matrix.target }}/release/kemtrail$ext" "dist/$name/"
+          cp README.md LICENSE "dist/$name/"
+          mkdir -p "dist/$name/docs" && cp docs/FINDINGS.md "dist/$name/docs/"
+          cd dist
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            7z a -tzip "$name.zip" "$name" > /dev/null
+            echo "file=dist/$name.zip" >> "$GITHUB_OUTPUT"
+          else
+            tar czf "$name.tar.gz" "$name"
+            echo "file=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kemtrail-${{ matrix.target }}
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: [check, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum kemtrail-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=""
+          [[ "$TAG" == *-* ]] && prerelease="--prerelease"
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "KEMtrail $TAG" \
+            --generate-notes \
+            $prerelease

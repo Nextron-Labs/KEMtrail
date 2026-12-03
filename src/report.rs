@@ -1,0 +1,464 @@
+//! Output renderers: text (people), JSON / JSONL / CSV (automation).
+
+use std::fmt::Write as _;
+
+use crate::assess::{AuthStatus, KxStatus, Priority, TargetState};
+use crate::model::{ProbeResult, Tri};
+use crate::scan::{ScanReport, TargetReport, Verdict};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Format {
+    Text,
+    Json,
+    Jsonl,
+    Csv,
+}
+
+impl Format {
+    pub fn from_path(p: &str) -> Option<Format> {
+        let l = p.to_ascii_lowercase();
+        if l.ends_with(".jsonl") || l.ends_with(".ndjson") {
+            Some(Format::Jsonl)
+        } else if l.ends_with(".json") {
+            Some(Format::Json)
+        } else if l.ends_with(".csv") {
+            Some(Format::Csv)
+        } else if l.ends_with(".txt") || l.ends_with(".log") {
+            Some(Format::Text)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Style {
+    pub color: bool,
+    pub verbose: bool,
+}
+
+impl Style {
+    fn c(&self, code: &str, s: &str) -> String {
+        if self.color { format!("\x1b[{code}m{s}\x1b[0m") } else { s.to_string() }
+    }
+    fn bold(&self, s: &str) -> String {
+        self.c("1", s)
+    }
+    fn dim(&self, s: &str) -> String {
+        self.c("2", s)
+    }
+    fn kx(&self, st: KxStatus) -> String {
+        let code = match st {
+            KxStatus::PqRequired | KxStatus::PqWithClassicalFallback | KxStatus::PqNegotiated => "1;32",
+            KxStatus::PqSupportedNotPreferred | KxStatus::PqSupported => "1;33",
+            KxStatus::ClassicalOnly | KxStatus::ClassicalNegotiated => "1;31",
+            KxStatus::Inconclusive | KxStatus::NotAssessed => "1;90",
+        };
+        self.c(code, st.label())
+    }
+    fn auth(&self, st: AuthStatus) -> String {
+        let code = match st {
+            AuthStatus::Pq => "1;32",
+            AuthStatus::Mixed => "1;33",
+            AuthStatus::Classical => "1;33",
+            _ => "1;90",
+        };
+        self.c(code, st.label())
+    }
+    fn prio(&self, p: Priority) -> String {
+        let code = match p {
+            Priority::High => "1;31",
+            Priority::Medium => "1;33",
+            Priority::Low => "36",
+            Priority::Info => "90",
+        };
+        self.c(code, &format!("{:<6}", p.label()))
+    }
+}
+
+fn mark(t: Tri) -> &'static str {
+    match t {
+        Tri::Yes => "+",
+        Tri::No => "-",
+        Tri::Unknown => "?",
+    }
+}
+
+fn wrap(text: &str, width: usize, indent: &str) -> String {
+    let mut out = String::new();
+    let mut line = String::new();
+    for w in text.split_whitespace() {
+        if !line.is_empty() && line.len() + 1 + w.len() > width {
+            let _ = writeln!(out, "{indent}{line}");
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(w);
+    }
+    if !line.is_empty() {
+        let _ = writeln!(out, "{indent}{line}");
+    }
+    out
+}
+
+pub fn text_target(r: &TargetReport, st: &Style) -> String {
+    let mut s = String::new();
+    let mut head = r.target.display();
+    if let Some(a) = &r.address
+        && (r.target.host.parse::<std::net::IpAddr>().is_err() || r.target.address.is_some())
+    {
+        head.push_str(&format!("  {}", st.dim(&format!("({a})"))));
+    }
+    let _ = writeln!(s, "{} {}", st.bold("=="), st.bold(&head));
+    if let Some(b) = &r.server_banner {
+        let _ = writeln!(s, "   {}", st.dim(b));
+    }
+    if r.state != TargetState::Assessed && r.key_exchange.status == KxStatus::NotAssessed {
+        let _ = writeln!(s, "   {:<15}{}", "Not assessed", r.key_exchange.summary);
+        let _ = writeln!(s, "   {}", st.dim("No conclusion about PQ support can be drawn for this target."));
+        s.push('\n');
+        return s;
+    }
+
+    let kx = &r.key_exchange;
+    let _ = writeln!(s, "   {:<15}{}", "Key exchange", st.kx(kx.status));
+    s.push_str(&wrap(&kx.summary, 84, "                  "));
+    if let Some(n) = &kx.negotiated {
+        let strength =
+            serde_json::to_value(n.strength).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let mut line = format!("negotiated  {}", n.algorithm);
+        if let Some(v) = &n.version {
+            line.push_str(&format!(", {v}"));
+        }
+        if let Some(c) = &n.client {
+            line.push_str(&format!(" by {c}"));
+        }
+        line.push_str(&format!(" ({}) [{}]", strength.replace('_', " "), n.evidence));
+        let _ = writeln!(s, "                  {line}");
+    }
+    if !kx.pq_options.is_empty() {
+        let items: Vec<String> = kx.pq_options.iter().map(|o| format!("{}{}", mark(o.supported), o.name)).collect();
+        s.push_str(&wrap(&format!("PQ options  {}", items.join("  ")), 84, "                  "));
+    }
+    if !kx.classical_paths.is_empty() {
+        let items: Vec<String> =
+            kx.classical_paths.iter().map(|c| format!("{}: {}", short_path(&c.path), c.accepted.label())).collect();
+        s.push_str(&wrap(&format!("classical   {}", items.join(" | ")), 84, "                  "));
+    }
+    if st.verbose {
+        for d in &kx.derived_negotiation {
+            let _ = writeln!(
+                s,
+                "                  {} {} -> {}",
+                st.dim("derived:"),
+                d.client.as_deref().unwrap_or("client"),
+                d.algorithm
+            );
+        }
+    }
+    for c in &kx.caveats {
+        s.push_str(&wrap(&format!("note: {c}"), 84, "                  "));
+    }
+
+    let a = &r.authentication;
+    let _ = writeln!(s, "   {:<15}{}", "Authentication", st.auth(a.status));
+    s.push_str(&wrap(&a.summary, 84, "                  "));
+    let mut bits = Vec::new();
+    if let Some(t) = &a.trust {
+        bits.push(format!("trust: {}", t.status.replace('_', " ")));
+    }
+    if r.target.protocol.is_tls() {
+        bits.push(format!("ML-DSA when requested: {}", a.pq_auth_available.label()));
+    }
+    if let Some(leaf) = a.chain.first() {
+        bits.push(format!("leaf expires in {} days", leaf.days_remaining));
+    }
+    if !bits.is_empty() {
+        let _ = writeln!(s, "                  {}", bits.join(" | "));
+    }
+
+    if let Some(p) = &r.policy {
+        let v = match p.verdict {
+            Verdict::Pass => st.c("1;32", "PASS"),
+            Verdict::Fail => st.c("1;31", "FAIL"),
+            Verdict::Unknown => st.c("1;90", "UNKNOWN"),
+        };
+        let pol = serde_json::to_value(p.policy).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let _ = writeln!(s, "   {:<15}{} ({}): {}", "Policy", v, pol, p.reason);
+    }
+
+    if !r.findings.is_empty() {
+        let _ = writeln!(s, "   Findings");
+        for f in &r.findings {
+            let _ = writeln!(s, "     {} {}  {}", st.prio(f.priority), st.bold(&f.id), f.title);
+            s.push_str(&wrap(&f.detail, 80, "            "));
+            if f.priority > Priority::Info {
+                s.push_str(&wrap(&format!("-> {}", f.recommendation), 80, "            "));
+            }
+            if st.verbose && !f.evidence.is_empty() {
+                let _ = writeln!(s, "            {}", st.dim(&format!("evidence: {}", f.evidence.join(", "))));
+            }
+        }
+    }
+
+    if st.verbose {
+        let _ = writeln!(s, "   Probes");
+        for p in &r.probes {
+            let res = match p.result {
+                ProbeResult::Accepted => "accepted",
+                ProbeResult::Rejected => "rejected",
+                ProbeResult::Inconclusive => "inconclusive",
+                ProbeResult::Skipped => "skipped",
+            };
+            let mut line = format!("     {:<28} {:<13} {}", p.id, res, p.observation.short());
+            if p.result != ProbeResult::Skipped {
+                line.push_str(&format!("  {}", st.dim(&format!("{} ms, {} attempt(s)", p.duration_ms, p.attempts))));
+            }
+            let _ = writeln!(s, "{line}");
+            if let Some(n) = &p.note {
+                let _ = writeln!(s, "     {:<28} {}", "", st.dim(n));
+            }
+        }
+    }
+    s.push('\n');
+    s
+}
+
+fn short_path(p: &str) -> &str {
+    if p.starts_with("TLS 1.3") {
+        "TLS 1.3"
+    } else if p.starts_with("TLS 1.2 static RSA") {
+        "static RSA kex"
+    } else if p.starts_with("TLS 1.2") {
+        "TLS 1.2"
+    } else if p.contains("SSH") {
+        "offered"
+    } else {
+        p
+    }
+}
+
+pub fn text_header(report: &ScanReport) -> String {
+    format!(
+        "KEMtrail {}  |  {} target(s)  |  profile {}  |  {:.2} s\n\n",
+        report.tool.version,
+        report.summary.targets,
+        serde_json::to_value(report.settings.profile)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default(),
+        report.duration_ms as f64 / 1000.0
+    )
+}
+
+pub fn text_summary(report: &ScanReport, st: &Style) -> String {
+    let mut s = String::new();
+    let _ = writeln!(s, "{}", st.bold("Summary"));
+    let w = report.targets.iter().map(|t| t.target.display().len()).max().unwrap_or(6).clamp(6, 48);
+    let _ = writeln!(
+        s,
+        "  {:<w$}  {:<28} {:<22} {:<10} {:<10}{}",
+        "TARGET",
+        "KEY EXCHANGE",
+        "NEGOTIATED",
+        "CLASSICAL",
+        "AUTH",
+        if report.settings.policy.is_some() { " POLICY" } else { "" },
+        w = w
+    );
+    for t in &report.targets {
+        let kx = &t.key_exchange;
+        let neg = kx.negotiated.as_ref().map(|n| n.algorithm.clone()).unwrap_or_else(|| "-".into());
+        let pol = t
+            .policy
+            .as_ref()
+            .map(|p| {
+                format!(
+                    " {}",
+                    serde_json::to_value(p.verdict)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .unwrap_or_default()
+                )
+            })
+            .unwrap_or_default();
+        let mut name = t.target.display();
+        if name.len() > w {
+            name.truncate(w);
+        }
+        let label = kx.status.label();
+        let pad = 28usize.saturating_sub(label.len());
+        let alabel = t.authentication.status.label();
+        let apad = 10usize.saturating_sub(alabel.len());
+        let _ = writeln!(
+            s,
+            "  {:<w$}  {}{} {:<22} {:<10} {}{}{}",
+            name,
+            st.kx(kx.status),
+            " ".repeat(pad),
+            neg,
+            kx.classical_accepted.label(),
+            st.auth(t.authentication.status),
+            " ".repeat(apad),
+            pol,
+            w = w
+        );
+    }
+    let sm = &report.summary;
+    let _ = writeln!(
+        s,
+        "\n  {} assessed, {} not assessed, {} probes, {:.2} s",
+        sm.assessed,
+        sm.not_assessed,
+        sm.probes,
+        report.duration_ms as f64 / 1000.0
+    );
+    if !sm.findings.is_empty() {
+        let mut v: Vec<_> = sm.findings.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let items: Vec<String> = v.iter().map(|(k, n)| format!("{k} x{n}")).collect();
+        s.push_str(&wrap(&format!("findings: {}", items.join(", ")), 90, "  "));
+    }
+    let _ = writeln!(s, "  {}", st.dim("Details for a finding: kemtrail explain <ID>"));
+    s
+}
+
+pub fn text(report: &ScanReport, st: &Style) -> String {
+    let mut s = text_header(report);
+    for t in &report.targets {
+        s.push_str(&text_target(t, st));
+    }
+    s.push_str(&text_summary(report, st));
+    s
+}
+
+pub fn json(report: &ScanReport) -> String {
+    serde_json::to_string_pretty(report).expect("serialize report") + "\n"
+}
+
+pub fn jsonl_line(t: &TargetReport) -> String {
+    serde_json::to_string(t).expect("serialize target") + "\n"
+}
+
+pub fn jsonl(report: &ScanReport) -> String {
+    report.targets.iter().map(jsonl_line).collect()
+}
+
+const CSV_HEADER: &[&str] = &[
+    "target",
+    "host",
+    "port",
+    "protocol",
+    "sni",
+    "address",
+    "state",
+    "kx_status",
+    "negotiated",
+    "pq_supported",
+    "modern_client_negotiates_pq",
+    "classical_accepted",
+    "pq_options_supported",
+    "pq_options_rejected",
+    "pq_options_unknown",
+    "tls12_accepted",
+    "rsa_kex_accepted",
+    "auth_status",
+    "leaf_key",
+    "handshake_signature",
+    "trust",
+    "pq_auth_available",
+    "policy",
+    "findings",
+    "summary",
+];
+
+fn csv_field(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{s}") } else { s.to_string() };
+    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+}
+
+pub fn csv(report: &ScanReport) -> String {
+    let mut s = CSV_HEADER.join(",") + "\n";
+    for t in &report.targets {
+        let kx = &t.key_exchange;
+        let opts = |want: Tri| {
+            kx.pq_options.iter().filter(|o| o.supported == want).map(|o| o.name.clone()).collect::<Vec<_>>().join(";")
+        };
+        let path = |prefix: &str| {
+            kx.classical_paths
+                .iter()
+                .find(|c| c.path.starts_with(prefix))
+                .map(|c| c.accepted.label().to_string())
+                .unwrap_or_default()
+        };
+        let label = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+        let row = [
+            t.target.display(),
+            t.target.host.clone(),
+            t.target.port.to_string(),
+            t.target.protocol.label().to_string(),
+            t.target.sni.clone().unwrap_or_default(),
+            t.address.clone().unwrap_or_default(),
+            label(serde_json::to_value(t.state).unwrap()),
+            label(serde_json::to_value(kx.status).unwrap()),
+            kx.negotiated.as_ref().map(|n| n.algorithm.clone()).unwrap_or_default(),
+            kx.pq_supported.label().into(),
+            kx.modern_client_negotiates_pq.label().into(),
+            kx.classical_accepted.label().into(),
+            opts(Tri::Yes),
+            opts(Tri::No),
+            opts(Tri::Unknown),
+            path("TLS 1.2 or earlier"),
+            path("TLS 1.2 static RSA"),
+            label(serde_json::to_value(t.authentication.status).unwrap()),
+            t.authentication.leaf_key.clone().unwrap_or_default(),
+            t.authentication.handshake_signature.clone().unwrap_or_default(),
+            t.authentication.trust.as_ref().map(|x| x.status.clone()).unwrap_or_default(),
+            t.authentication.pq_auth_available.label().into(),
+            t.policy.as_ref().map(|p| label(serde_json::to_value(p.verdict).unwrap())).unwrap_or_default(),
+            t.findings.iter().map(|f| f.id.clone()).collect::<Vec<_>>().join(";"),
+            kx.summary.clone(),
+        ];
+        s.push_str(&row.iter().map(|f| csv_field(f)).collect::<Vec<_>>().join(","));
+        s.push('\n');
+    }
+    s
+}
+
+pub fn render(report: &ScanReport, f: Format, st: &Style) -> String {
+    match f {
+        Format::Text => text(report, st),
+        Format::Json => json(report),
+        Format::Jsonl => jsonl(report),
+        Format::Csv => csv(report),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_escaping_and_formula_guard() {
+        assert_eq!(csv_field("plain"), "plain");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("say \"hi\""), "\"say \"\"hi\"\"\"");
+        assert_eq!(csv_field("=cmd()"), "'=cmd()");
+    }
+
+    #[test]
+    fn format_from_extension() {
+        assert_eq!(Format::from_path("out.JSON"), Some(Format::Json));
+        assert_eq!(Format::from_path("out.jsonl"), Some(Format::Jsonl));
+        assert_eq!(Format::from_path("out.csv"), Some(Format::Csv));
+        assert_eq!(Format::from_path("out.bin"), None);
+    }
+
+    #[test]
+    fn wrap_respects_width() {
+        let w = wrap("aaa bbb ccc ddd", 7, "> ");
+        assert_eq!(w, "> aaa bbb\n> ccc ddd\n");
+    }
+}
