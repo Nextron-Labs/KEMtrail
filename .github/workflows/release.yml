@@ -140,6 +140,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -156,9 +157,19 @@ jobs:
         run: |
           prerelease=""
           [[ "$TAG" == *-* ]] && prerelease="--prerelease"
+          # Release notes: the CHANGELOG.md section for this version (v0.2 ->
+          # 0.2.0), followed by GitHub's generated list of changes.
+          version="${TAG#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]] && version="$version.0"
+          awk -v v="[$version]" '/^## \[/ { if (found) exit; if (index($0, v) == 4) { found = 1; next } } found' \
+            CHANGELOG.md > release-notes.md
+          if [[ ! -s release-notes.md ]]; then
+            echo "::warning::No CHANGELOG.md section for $version; using generated notes only"
+          fi
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "KEMtrail $TAG" \
+            --notes-file release-notes.md \
             --generate-notes \
             $prerelease
