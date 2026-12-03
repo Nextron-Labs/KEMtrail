@@ -117,7 +117,7 @@ jobs:
           [[ "${{ matrix.target }}" == *windows* ]] && ext=".exe"
           cp "target/${{ matrix.target }}/release/kemtrail$ext" "dist/$name/"
           cp README.md LICENSE "dist/$name/"
-          mkdir -p "dist/$name/docs" && cp docs/FINDINGS.md "dist/$name/docs/"
+          mkdir -p "dist/$name/docs" && cp docs/*.md "dist/$name/docs/"
           cd dist
           if [[ "${{ matrix.target }}" == *windows* ]]; then
             7z a -tzip "$name.zip" "$name" > /dev/null

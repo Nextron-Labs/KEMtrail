@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="841" height="788" viewBox="0 0 841 788">
+<defs><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.3"/></filter><clipPath id="c"><rect x="20" y="20" width="801" height="748" rx="10"/></clipPath></defs>
+<rect x="20" y="20" width="801" height="748" rx="10" fill="#0d1117" filter="url(#s)"/>
+<g clip-path="url(#c)"><rect x="20" y="20" width="801" height="34" fill="#161b22"/><line x1="20" y1="54" x2="821" y2="54" stroke="#30363d"/></g>
+<rect x="20.5" y="20.5" width="800" height="747" rx="10" fill="none" stroke="#30363d"/>
+<circle cx="40" cy="37.0" r="6" fill="#ff5f56"/>
+<circle cx="60" cy="37.0" r="6" fill="#ffbd2e"/>
+<circle cx="80" cy="37.0" r="6" fill="#27c93f"/>
+<text x="420.5" y="41.0" text-anchor="middle" fill="#8b949e" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12">kemtrail</text>
+<g font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#c9d1d9">
+<text x="42" y="83.7" xml:space="preserve"><tspan fill="#3fb950">$</tspan> kemtrail scan --nmap legacy.xml</text>
+<text x="42" y="103.2" xml:space="preserve">KEMtrail 0.2.0  |  1 target(s)  |  profile standard  |  0.03 s</text>
+<text x="42" y="122.7" xml:space="preserve"></text>
+<text x="42" y="142.2" xml:space="preserve"><tspan font-weight="700">==</tspan> <tspan font-weight="700">legacy.lab.example:10443  </tspan><tspan font-weight="700" fill-opacity="0.6">(127.0.0.1:10443)</tspan></text>
+<text x="42" y="161.7" xml:space="preserve">   Key exchange   <tspan fill="#ff7b72" font-weight="700">CLASSICAL ONLY</tspan></text>
+<text x="42" y="181.2" xml:space="preserve">                  Classical key exchange (x25519); all tested PQ groups were rejected.</text>
+<text x="42" y="200.7" xml:space="preserve">                  negotiated  x25519, TLS 1.3 (completed handshake) [tls-modern]</text>
+<text x="42" y="220.2" xml:space="preserve">                  PQ options -X25519MLKEM768 -SecP256r1MLKEM768 -SecP384r1MLKEM1024 -MLKEM768</text>
+<text x="42" y="239.7" xml:space="preserve">                  -MLKEM1024</text>
+<text x="42" y="259.1" xml:space="preserve">                  classical TLS 1.3: yes | TLS 1.2: yes | static RSA kex: yes</text>
+<text x="42" y="278.6" xml:space="preserve">   Authentication <tspan fill="#e3b341" font-weight="700">CLASSICAL</tspan></text>
+<text x="42" y="298.1" xml:space="preserve">                  Server authenticates with a classical RSA-2048 certificate (handshake signature</text>
+<text x="42" y="317.6" xml:space="preserve">                  rsa_pss_rsae_sha512).</text>
+<text x="42" y="337.1" xml:space="preserve">                  trust: self signed | ML-DSA when requested: no | leaf expires in 89 days</text>
+<text x="42" y="356.6" xml:space="preserve">   Findings</text>
+<text x="42" y="376.1" xml:space="preserve">     <tspan fill="#ff7b72" font-weight="700">HIGH  </tspan> <tspan font-weight="700">KT-TLS-KX-CLASSICAL</tspan>  TLS key exchange is classical</text>
+<text x="42" y="395.6" xml:space="preserve">            A client offering X25519MLKEM768 negotiated x25519 (TLS 1.3). Every tested PQ</text>
+<text x="42" y="415.1" xml:space="preserve">            group was explicitly rejected.</text>
+<text x="42" y="434.6" xml:space="preserve">            -&gt; Enable the hybrid group X25519MLKEM768 (TLS 1.3) ahead of the classical</text>
+<text x="42" y="454.1" xml:space="preserve">            groups; on OpenSSL 3.5+ an explicit group/curve list is the usual reason it is</text>
+<text x="42" y="473.6" xml:space="preserve">            missing.</text>
+<text x="42" y="493.1" xml:space="preserve">     <tspan fill="#e3b341" font-weight="700">MEDIUM</tspan> <tspan font-weight="700">KT-TLS12-RSA-KEX</tspan>  Static RSA key exchange accepted (no forward secrecy)</text>
+<text x="42" y="512.6" xml:space="preserve">            The server accepted static RSA key exchange (ServerHello TLS 1.2,</text>
+<text x="42" y="532.1" xml:space="preserve">            TLS_RSA_WITH_AES_128_GCM_SHA256). Recorded sessions that used it can all be</text>
+<text x="42" y="551.6" xml:space="preserve">            decrypted by anyone who later recovers the server's RSA private key, classically</text>
+<text x="42" y="571.1" xml:space="preserve">            or with a quantum computer.</text>
+<text x="42" y="590.6" xml:space="preserve">            -&gt; Disable TLS_RSA_* cipher suites; allow only ECDHE suites for TLS 1.2.</text>
+<text x="42" y="610.1" xml:space="preserve">     <tspan fill="#e3b341" font-weight="700">MEDIUM</tspan> <tspan font-weight="700">KT-TLS-AUTH-CLASSICAL</tspan>  Server authentication uses classical signatures</text>
+<text x="42" y="629.6" xml:space="preserve">            Server authenticates with a classical RSA-2048 certificate (handshake signature</text>
+<text x="42" y="649.1" xml:space="preserve">            rsa_pss_rsae_sha512). The chain does not lead to a public root (private CA or</text>
+<text x="42" y="668.6" xml:space="preserve">            self-signed), so you control when PQ certificates can be introduced, subject to</text>
+<text x="42" y="688.1" xml:space="preserve">            your clients' support.</text>
+<text x="42" y="707.6" xml:space="preserve">            -&gt; Plan the certificate migration: inventory, automated issuance, crypto</text>
+<text x="42" y="727.1" xml:space="preserve">            agility. Key exchange comes first; PQ authentication is not urgent in the same</text>
+<text x="42" y="746.6" xml:space="preserve">            way.</text>
+</g></svg>
