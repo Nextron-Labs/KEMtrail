@@ -3,7 +3,13 @@
 All notable changes to KEMtrail. The release workflow publishes the section
 for the tagged version as the GitHub release notes.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-03
+
+An HTML report for sharing results, and fixes from a second round of
+external testing, this time against a production inventory (I1-I6). Two
+output changes may affect consumers: classical-only servers that accept
+TLS 1.2 now also get `KT-TLS12-ACCEPTED`, and the CSV has two new columns at
+the end. Statuses, policy results and exit codes are unchanged.
 
 ### Added
 
@@ -14,6 +20,33 @@ for the tagged version as the GitHub release notes.
   the probe evidence. One file, no external resources, print-friendly. Values
   from scanned servers are escaped, and a Content-Security-Policy allows only
   the page's own script.
+- **`--ordered` (I3).** Streams text and JSONL on stdout in input order
+  instead of completion order, so the output of repeated scans can be diffed.
+  Files written with `-o` were already in input order.
+- **Assessed address in the summary (I5).** When targets are given by name,
+  the text summary and the HTML results table show the IP address that was
+  assessed, so round-robin names say which backend the result is for.
+- **CSV columns `modern_client` and `classical_auth_available` (I4),**
+  appended at the end so existing column positions stay the same. They tell
+  `refused_key_exchange` apart from `refused_authentication`, as the JSON
+  already did.
+
+### Fixed
+
+- **Summary labels are no longer cut (I1).** Target labels were cut at 48
+  bytes without a marker, which removed the SNI name of IP targets with an
+  SNI override. The column now fits labels up to 64 characters; longer ones
+  keep their start and end around a visible ellipsis.
+- **TLS 1.2 acceptance is reported consistently (I2).** `KT-TLS12-ACCEPTED`
+  was suppressed for classical-only servers, so in a mixed report the same
+  fact appeared for some hosts and not others. It is now reported for every
+  server that accepts TLS 1.2 and also speaks TLS 1.3; servers without
+  TLS 1.3 still get `KT-TLS-NO-TLS13` instead.
+
+### Tests
+
+- An IPv6 literal target is scanned end to end over `::1` (I6); the test
+  skips where the host has no IPv6 loopback.
 
 ## [0.2.0] - 2026-12-03
 
