@@ -452,18 +452,14 @@ fn classify_handshake(obs: &Observation, want_mldsa: bool) -> (ProbeResult, Opti
                 "server rejected rustls' offer (TLS 1.3 / ECDHE TLS 1.2 suites only)".into()
             }),
         ),
-        // The ML-DSA probe only runs after the same handshake with classical
-        // signature schemes completed, so a protocol-level abort (not a
-        // network failure) is attributable to the signature schemes. Seen in
-        // practice: some CDN stacks answer with an ApplicationData record
-        // before any ServerHello.
-        Observation::Alert { .. } | Observation::ProtocolError { .. } if want_mldsa => (
-            Rejected,
-            Some(
-                "server aborted the handshake when offered only ML-DSA signature schemes; the same handshake with classical schemes completed"
-                    .into(),
-            ),
-        ),
+        // A protocol-level abort (not a network failure) of the ML-DSA-only
+        // handshake. Seen in practice: some CDN stacks answer with an
+        // ApplicationData record before any ServerHello. `scan` downgrades
+        // this to inconclusive when no classical-signature handshake
+        // completed for comparison (see qualify_mldsa_rejection).
+        Observation::Alert { .. } | Observation::ProtocolError { .. } if want_mldsa => {
+            (Rejected, Some("server aborted the handshake when offered only ML-DSA signature schemes".into()))
+        }
         Observation::Alert { .. } => (Inconclusive, Some("unexpected alert".into())),
         _ => (Inconclusive, None),
     }
@@ -561,11 +557,13 @@ pub async fn scan(ep: &Endpoint, s: &Settings, limiter: &Semaphore) -> TlsScan {
     }
 
     // Stage 3: follow-up probes that only make sense given stage 2.
-    let mut modern_tls13 = matches!(
+    let mut tls13_works = matches!(
         out.probe(ID_MODERN).map(|p| &p.observation),
         Some(Observation::HandshakeCompleted { version: Version(TLS13), .. })
-    );
-    let mut handshake_groups = MODERN_GROUPS.to_vec();
+    ) || out
+        .probes
+        .iter()
+        .any(|p| (p.id == ID_CLASSICAL || p.id.starts_with("tls13-group-")) && p.result == ProbeResult::Accepted);
 
     // The browser-like handshake did not complete, but the server accepted
     // a PQ group on its own (e.g. a MLKEM1024-only profile): complete a full
@@ -596,8 +594,7 @@ pub async fn scan(ep: &Endpoint, s: &Settings, limiter: &Semaphore) -> TlsScan {
         };
         let (rec, o) = run_probe(alt, ep, s, limiter).await;
         if matches!(rec.observation, Observation::HandshakeCompleted { version: Version(TLS13), .. }) {
-            modern_tls13 = true;
-            handshake_groups = vec![g];
+            tls13_works = true;
         }
         out.alt = o.recorded;
         out.probes.push(rec);
@@ -625,6 +622,20 @@ pub async fn scan(ep: &Endpoint, s: &Settings, limiter: &Semaphore) -> TlsScan {
         question: "Does the server accept static RSA key exchange (TLS 1.2, no forward secrecy)?".into(),
         kind: Kind::Raw { spec: raw12(&ep.sni, &s.alpn, tls12_rsa_kex_suites()), check: RawCheck::Tls12Rsa },
     };
+    // The ML-DSA probe offers the browser-like groups, plus any PQ group the
+    // server accepted on its own, so that it also completes against servers
+    // that refuse the browser-like offer (ML-DSA-only certificates, ML-KEM-only
+    // group lists). Its groups differ from tls-modern only when tls-modern
+    // did not complete.
+    let mut handshake_groups = MODERN_GROUPS.to_vec();
+    if !modern_completed {
+        handshake_groups.extend(pq_groups.iter().copied().filter(|g| {
+            !MODERN_GROUPS.contains(g)
+                && rustls_group(*g).is_some()
+                && out.probe(&group_probe_id(*g)).map(|p| p.result) == Some(ProbeResult::Accepted)
+        }));
+    }
+    let mldsa_groups = handshake_groups.clone();
     let mldsa_def = ProbeDef {
         id: ID_MLDSA.into(),
         question: "Can the server authenticate with ML-DSA when the client offers only ML-DSA signature schemes?"
@@ -649,10 +660,10 @@ pub async fn scan(ep: &Endpoint, s: &Settings, limiter: &Semaphore) -> TlsScan {
     } else {
         stage3.push(rsa_def);
     }
-    if modern_tls13 {
+    if tls13_works {
         stage3.push(mldsa_def);
     } else {
-        skipped.push((mldsa_def, "no completed TLS 1.3 handshake to compare against"));
+        skipped.push((mldsa_def, "TLS 1.3 was not accepted"));
     }
     for (rec, o) in run_all(stage3, ep, s, limiter).await {
         if rec.id == ID_MLDSA {
@@ -660,10 +671,56 @@ pub async fn scan(ep: &Endpoint, s: &Settings, limiter: &Semaphore) -> TlsScan {
         }
         out.probes.push(rec);
     }
+    qualify_mldsa_rejection(&mut out, &mldsa_groups);
     for (d, why) in skipped {
         out.probes.push(ProbeRecord::skipped(&d.id, &d.question, why));
     }
     out
+}
+
+/// Groups the server demonstrably accepts, from completed handshakes and
+/// accepted raw probes.
+pub fn accepted_groups(scan: &TlsScan) -> Vec<u16> {
+    scan.probes
+        .iter()
+        .filter(|p| p.result == ProbeResult::Accepted && !p.id.ends_with("tls12") && p.id != ID_RSA_KEX)
+        .filter_map(|p| match &p.observation {
+            Observation::HandshakeCompleted { group: Some(g), .. }
+            | Observation::ServerHello { group: Some(g), .. }
+            | Observation::HelloRetryRequest { group: g, .. } => Some(g.0),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A rejected ML-DSA-only handshake means "no ML-DSA certificate" only if
+/// the probe offered a group the server is known to accept. A malformed
+/// abort additionally needs a completed classical-signature handshake for
+/// comparison. Otherwise the result is downgraded to inconclusive.
+fn qualify_mldsa_rejection(out: &mut TlsScan, offered: &[u16]) {
+    let accepted = accepted_groups(out);
+    let groups_ok = offered.iter().any(|g| accepted.contains(g));
+    let classical_sig_handshake = out.probes.iter().any(|p| {
+        (p.id == ID_MODERN || p.id == ID_ALT) && matches!(p.observation, Observation::HandshakeCompleted { .. })
+    });
+    let Some(rec) = out.probes.iter_mut().find(|p| p.id == ID_MLDSA) else { return };
+    if rec.result != ProbeResult::Rejected {
+        return;
+    }
+    let aborted = matches!(rec.observation, Observation::ProtocolError { .. });
+    if !groups_ok {
+        rec.result = ProbeResult::Inconclusive;
+        rec.note = Some(
+            "none of the offered groups is known to be accepted by the server, so the rejection is not attributed to the signature schemes"
+                .into(),
+        );
+    } else if aborted && !classical_sig_handshake {
+        rec.result = ProbeResult::Inconclusive;
+        rec.note = Some(
+            "server aborted with a malformed response and no classical-signature handshake completed for comparison"
+                .into(),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -741,6 +798,68 @@ mod tests {
         assert!(note.unwrap().contains("no forward secrecy"));
         assert_eq!(classify_tls12(&alert(70), false).0, ProbeResult::Rejected);
         assert_eq!(classify_tls12(&alert(10), false).0, ProbeResult::Inconclusive);
+    }
+
+    fn mldsa_scan(mldsa: Observation, others: Vec<(&str, ProbeResult, Observation)>) -> TlsScan {
+        let mut probes: Vec<ProbeRecord> = others
+            .into_iter()
+            .map(|(id, result, observation)| ProbeRecord {
+                id: id.into(),
+                question: String::new(),
+                offer: Offer::default(),
+                result,
+                observation,
+                note: None,
+                attempts: 1,
+                duration_ms: 0,
+            })
+            .collect();
+        probes.push(ProbeRecord {
+            id: ID_MLDSA.into(),
+            question: String::new(),
+            offer: Offer::default(),
+            result: ProbeResult::Rejected,
+            observation: mldsa,
+            note: None,
+            attempts: 1,
+            duration_ms: 0,
+        });
+        TlsScan { probes, ..Default::default() }
+    }
+
+    fn sh(g: u16) -> Observation {
+        Observation::ServerHello {
+            version: Version(TLS13),
+            cipher_suite: Suite(0x1301),
+            group: Some(Group(g)),
+            key_share_bytes: None,
+            downgrade_sentinel: None,
+        }
+    }
+
+    #[test]
+    fn mldsa_rejection_needs_a_known_group_and_a_baseline() {
+        let alert = Observation::Alert { level: "fatal".into(), description: "handshake_failure".into(), code: 40 };
+        let abort = Observation::ProtocolError { detail: "got ApplicationData when expecting Handshake".into() };
+        let result = |s: &TlsScan| s.probe(ID_MLDSA).unwrap().result;
+
+        // Offered groups include one the server accepted: a real "no ML-DSA".
+        let mut s = mldsa_scan(alert.clone(), vec![(ID_CLASSICAL, ProbeResult::Accepted, sh(group::X25519))]);
+        qualify_mldsa_rejection(&mut s, MODERN_GROUPS);
+        assert_eq!(result(&s), ProbeResult::Rejected);
+
+        // No offered group is known to work (e.g. SecP384r1MLKEM1024-only).
+        let mut s = mldsa_scan(
+            alert,
+            vec![("tls13-group-secp384r1mlkem1024", ProbeResult::Accepted, sh(group::SECP384R1_MLKEM1024))],
+        );
+        qualify_mldsa_rejection(&mut s, MODERN_GROUPS);
+        assert_eq!(result(&s), ProbeResult::Inconclusive);
+
+        // Malformed abort without a completed classical-signature handshake.
+        let mut s = mldsa_scan(abort, vec![(ID_CLASSICAL, ProbeResult::Accepted, sh(group::X25519))]);
+        qualify_mldsa_rejection(&mut s, MODERN_GROUPS);
+        assert_eq!(result(&s), ProbeResult::Inconclusive);
     }
 
     #[test]

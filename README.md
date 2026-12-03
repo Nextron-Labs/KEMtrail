@@ -205,7 +205,7 @@ KEMtrail combines two kinds of probes:
 | `tls12` | raw | Does the server accept TLS 1.2 or earlier? (TLS 1.2 has no standardized PQ key exchange) |
 | `tls13-pq-hrr` | raw | Does a client that lists X25519MLKEM768 but sends only an X25519 share get a HelloRetryRequest for the hybrid group? |
 | `tls12-rsa-kex` | raw | Is static RSA key exchange (no forward secrecy) accepted? |
-| `tls-mldsa` | rustls | Can the server authenticate with ML-DSA when the client offers only ML-DSA signature schemes? |
+| `tls-mldsa` | rustls | Can the server authenticate with ML-DSA when the client offers only ML-DSA signature schemes? Runs whenever TLS 1.3 works, so ML-DSA-only servers are assessed too. |
 | `tls-handshake-pq` | rustls | Only when `tls-modern` failed: does a full handshake complete with a PQ group the server accepted on its own (e.g. MLKEM1024-only profiles)? |
 
 Probes run in stages. If the target is unreachable, the remaining probes are skipped. If the browser-like and classical ClientHellos both get no TLS answer (a tarpit, a filter, the wrong port), KEMtrail stops instead of waiting out every timeout.
@@ -221,6 +221,12 @@ Each supported algorithm carries an evidence strength: `completed_handshake` > `
 - **Negative answers need an explicit server signal.** A group counts as rejected only after a `handshake_failure`/`insufficient_security` alert or a valid choice of something else, **and** only if the same ClientHello template got a TLS 1.3 answer elsewhere on that server. Otherwise the rejection could be about the template, so the result is `unknown`.
 - Timeouts, resets, silent closes, unexpected alerts and malformed answers are `inconclusive`, never negative. Unreachable targets are `not assessed`.
 - Key exchange is summarized from three facts: some PQ option is supported (A), a modern client negotiates PQ (B), classical-only key exchange is accepted (C).
+- If the browser-like client is refused, `modern_client` records why:
+  - `refused_key_exchange`: none of its groups is accepted, though others are;
+  - `refused_authentication`: the server only completes handshakes when ML-DSA signature schemes are offered;
+  - `refused`: the cause could not be attributed.
+
+  Otherwise it is `pq`, `classical` or `unknown`. Key exchange and authentication findings follow that attribution.
 
 | Status | Meaning |
 |---|---|
@@ -233,7 +239,12 @@ Each supported algorithm carries an evidence strength: `completed_handshake` > `
 | `classical_negotiated` | Classical negotiated; PQ support could not be determined. |
 | `inconclusive` / `not_assessed` | Not enough evidence / no connection. |
 
-Policies: `--require hybrid` passes for `pq_required`, `pq_with_classical_fallback` and `pq_negotiated`. `--require pq-only` passes only for `pq_required`. Anything unsettled is `unknown` (exit code 3), never `pass`.
+Policies judge key exchange as a browser-like client experiences it:
+- `--require hybrid` passes when that client negotiates hybrid/PQ key exchange.
+- `--require pq-only` additionally requires that classical-only key exchange is refused.
+- Both fail when the browser-like client is refused because none of its groups is accepted (e.g. an ML-KEM-only server), or when no tested PQ group is accepted.
+- A server that requires ML-DSA authentication is judged on its key exchange; the authentication finding `KT-TLS-AUTH-PQ-ONLY` reports the client impact.
+- Anything unsettled is `unknown` (exit code 3), never `pass`.
 
 ## Output
 
@@ -340,7 +351,7 @@ What KEMtrail tells you is bounded by what it tested, from where it tested it.
 - **Server preference is sampled, not mapped.** KEMtrail tests a browser-like offer, single-group offers and one HelloRetryRequest scenario, not every client ordering.
 - **mTLS servers** may abort the full handshake when no client certificate is sent. The raw probes still assess key exchange, and the server certificate is usually captured before the abort. Servers that require ALPN need `--alpn`.
 - **rustls in TLS 1.2** offers only ECDHE suites. Servers limited to RSA or DHE key exchange are assessed through the raw TLS 1.2 probes, which also capture the plaintext TLS 1.2 certificate chain.
-- **Authentication.** Chain algorithms, the handshake signature scheme and ML-DSA availability are observed. Trust is checked against the Mozilla root store only (no revocation, no OS trust stores). SLH-DSA is recognized in certificates but not probed as a TLS signature scheme.
+- **Authentication.** Chain algorithms, the handshake signature scheme, ML-DSA availability, and whether clients offering only classical signature schemes can connect are observed. For ML-DSA-only servers the chain comes from the ML-DSA handshake. Trust is checked against the Mozilla root store only (no revocation, no OS trust stores). SLH-DSA is recognized in certificates but not probed as a TLS signature scheme.
 - **SSH** results come from the server's advertised lists. Only mlkem768x25519-sha256 is exercised, up to the server's reply; the exchange hash and host key signature are not verified. sntrup761 and the NIST-curve ML-KEM variants are reported as advertised. Derived client outcomes use documented OpenSSH defaults.
 - **Not covered:** QUIC/HTTP/3, DTLS, IPsec/IKEv2, WireGuard, STARTTLS for LDAP, XMPP, PostgreSQL, MySQL and FTP, RDP, client-side assessment, data-at-rest cryptography. KEMtrail is not a general TLS hardening scanner; it reports only what bears on PQ migration.
 - **Discovery** is out of scope by design. Use nmap or masscan and import their XML (`--nmap`), or feed `host:port` lists from any tool (e.g. naabu).
@@ -355,8 +366,8 @@ What KEMtrail tells you is bounded by what it tested, from where it tested it.
 ## Development
 
 ```bash
-cargo test                                  # 44 unit tests + 16 integration tests against local servers
-cargo test --test interop -- --ignored      # 5 tests against real OpenSSL 3.5+ and OpenSSH servers
+cargo test                                  # unit tests + integration tests against local servers
+cargo test --test interop -- --ignored      # tests against real OpenSSL 3.5+ and OpenSSH servers
 ```
 
 The integration tests run rustls servers in different configurations on localhost, plus misbehaving endpoints: a tarpit, a server that closes silently, a non-TLS service, a proxy that drops large ClientHellos, a STARTTLS mail server and mock SSH servers. They check the classifications, and they check that network failures never turn into negative claims. The interop tests use `openssl s_server` (dual ECDSA/ML-DSA certificates, server-side classical preference, an MLKEM1024-only profile, static RSA key exchange) and a real `sshd`.

@@ -153,6 +153,39 @@ async fn openssl_mlkem1024_only_profile() {
 
 #[tokio::test]
 #[ignore]
+async fn openssl_mldsa_only_certificate() {
+    let Some(bin) = openssl() else { return };
+    let dir = tmpdir();
+    let ml = keypair(&bin, &dir, "ml", &["-newkey", "mldsa65"]);
+    let (_s, addr) = s_server(&bin, &[], &ml);
+    let r = scan_with(addr, Protocol::Tls, settings(3000), Some(kemtrail::scan::Policy::Hybrid)).await;
+    // Browser-like clients are refused for authentication, not key exchange.
+    assert_eq!(r.key_exchange.modern_client, kemtrail::assess::ModernClient::RefusedAuthentication);
+    assert_eq!(r.key_exchange.negotiated.as_ref().unwrap().algorithm, "X25519MLKEM768");
+    assert_eq!(r.authentication.status, AuthStatus::Pq);
+    assert_eq!(r.authentication.handshake_signature.as_deref(), Some("mldsa65"));
+    assert_eq!(r.authentication.classical_auth_available, Tri::No);
+    let ids = finding_ids(&r);
+    assert!(ids.contains(&"KT-TLS-AUTH-PQ-ONLY".into()), "{ids:?}");
+    assert!(!ids.contains(&"KT-TLS-KX-MODERN-CLIENT-REJECTED".into()), "{ids:?}");
+    assert_eq!(r.policy.unwrap().verdict, kemtrail::scan::Verdict::Pass);
+}
+
+#[tokio::test]
+#[ignore]
+async fn openssl_pure_mlkem_fails_hybrid_policy() {
+    let Some(bin) = openssl() else { return };
+    let dir = tmpdir();
+    let ec = keypair(&bin, &dir, "ec", &["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"]);
+    let (_s, addr) = s_server(&bin, &["-tls1_3", "-groups", "MLKEM768"], &ec);
+    let r = scan_with(addr, Protocol::Tls, settings(3000), Some(kemtrail::scan::Policy::Hybrid)).await;
+    assert_eq!(r.key_exchange.modern_client, kemtrail::assess::ModernClient::RefusedKeyExchange);
+    assert!(finding_ids(&r).contains(&"KT-TLS-KX-MODERN-CLIENT-REJECTED".into()));
+    assert_eq!(r.policy.unwrap().verdict, kemtrail::scan::Verdict::Fail);
+}
+
+#[tokio::test]
+#[ignore]
 async fn openssl_classical_with_rsa_key_exchange() {
     let Some(bin) = openssl() else { return };
     let dir = tmpdir();

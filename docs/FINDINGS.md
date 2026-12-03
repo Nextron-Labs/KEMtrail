@@ -358,6 +358,30 @@ No change needed. Keep a classical chain available for clients without PQ signat
 - [IETF draft-ietf-tls-mldsa: ML-DSA in TLS 1.3](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/)
 
 
+## KT-TLS-AUTH-PQ-ONLY: Only clients that offer ML-DSA can connect
+
+Priority: **medium**
+
+**Recommendation:** If clients without ML-DSA support must connect (all major browsers today), also serve a classical certificate; otherwise confirm that every client supports ML-DSA.
+
+The server completed a handshake only when the client offered ML-DSA signature schemes. A browser-like client, which offers only classical signature schemes, was refused even though its key exchange groups are accepted. This is a valid choice for private PKIs whose clients all support ML-DSA (e.g. OpenSSL 3.5+ based clients). Everywhere else it locks out current browsers and most TLS libraries, which do not offer ML-DSA yet.
+
+**What to change**
+
+```text
+Serve the ML-DSA chain alongside a classical one and let the server choose by the client's
+signature_algorithms, e.g. OpenSSL s_server -cert/-key plus -dcert/-dkey, or two certificate
+directives in nginx/Apache built against OpenSSL 3.5+. Check client support before removing the
+classical chain.
+```
+
+**References**
+
+- [IETF draft-ietf-tls-mldsa: ML-DSA in TLS 1.3](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/)
+- [RFC 9881: ML-DSA in the Internet X.509 PKI](https://www.rfc-editor.org/rfc/rfc9881.html)
+- [NIST FIPS 204: ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)
+
+
 ## KT-TLS-AUTH-MLDSA-AVAILABLE: ML-DSA certificate available to clients that ask for it
 
 Priority: **info**
