@@ -1,15 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="841" height="788" viewBox="0 0 841 788">
-<defs><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.3"/></filter><clipPath id="c"><rect x="20" y="20" width="801" height="748" rx="10"/></clipPath></defs>
-<rect x="20" y="20" width="801" height="748" rx="10" fill="#0d1117" filter="url(#s)"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="841" height="906" viewBox="0 0 841 906">
+<defs><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.3"/></filter><clipPath id="c"><rect x="20" y="20" width="801" height="866" rx="10"/></clipPath></defs>
+<rect x="20" y="20" width="801" height="866" rx="10" fill="#0d1117" filter="url(#s)"/>
 <g clip-path="url(#c)"><rect x="20" y="20" width="801" height="34" fill="#161b22"/><line x1="20" y1="54" x2="821" y2="54" stroke="#30363d"/></g>
-<rect x="20.5" y="20.5" width="800" height="747" rx="10" fill="none" stroke="#30363d"/>
+<rect x="20.5" y="20.5" width="800" height="865" rx="10" fill="none" stroke="#30363d"/>
 <circle cx="40" cy="37.0" r="6" fill="#ff5f56"/>
 <circle cx="60" cy="37.0" r="6" fill="#ffbd2e"/>
 <circle cx="80" cy="37.0" r="6" fill="#27c93f"/>
 <text x="420.5" y="41.0" text-anchor="middle" fill="#8b949e" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12">kemtrail</text>
 <g font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#c9d1d9">
 <text x="42" y="83.7" xml:space="preserve"><tspan fill="#3fb950">$</tspan> kemtrail scan --nmap legacy.xml</text>
-<text x="42" y="103.2" xml:space="preserve">KEMtrail 0.2.0  |  1 target(s)  |  profile standard  |  0.03 s</text>
+<text x="42" y="103.2" xml:space="preserve">KEMtrail 0.3.0  |  1 target(s)  |  profile standard  |  0.02 s</text>
 <text x="42" y="122.7" xml:space="preserve"></text>
 <text x="42" y="142.2" xml:space="preserve"><tspan font-weight="700">==</tspan> <tspan font-weight="700">legacy.lab.example:10443  </tspan><tspan font-weight="700" fill-opacity="0.6">(127.0.0.1:10443)</tspan></text>
 <text x="42" y="161.7" xml:space="preserve">   Key exchange   <tspan fill="#ff7b72" font-weight="700">CLASSICAL ONLY</tspan></text>
@@ -43,4 +43,10 @@
 <text x="42" y="707.6" xml:space="preserve">            -&gt; Plan the certificate migration: inventory, automated issuance, crypto</text>
 <text x="42" y="727.1" xml:space="preserve">            agility. Key exchange comes first; PQ authentication is not urgent in the same</text>
 <text x="42" y="746.6" xml:space="preserve">            way.</text>
+<text x="42" y="766.1" xml:space="preserve">     <tspan fill="#56d4dd">LOW   </tspan> <tspan font-weight="700">KT-TLS12-ACCEPTED</tspan>  TLS 1.2 accepted (classical key exchange only)</text>
+<text x="42" y="785.6" xml:space="preserve">            The server accepted a TLS 1.2-only ClientHello and chose</text>
+<text x="42" y="805.1" xml:space="preserve">            TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256. TLS 1.2 has no standardized PQ key</text>
+<text x="42" y="824.6" xml:space="preserve">            exchange, so every TLS 1.2 connection uses classical key exchange.</text>
+<text x="42" y="844.1" xml:space="preserve">            -&gt; Keep TLS 1.2 only as long as required clients need it; it cannot carry PQ key</text>
+<text x="42" y="863.6" xml:space="preserve">            exchange.</text>
 </g></svg>
