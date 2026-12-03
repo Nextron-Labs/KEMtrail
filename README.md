@@ -116,11 +116,11 @@ Each tagged version is published on the [Releases page](https://github.com/Nextr
 - Windows x86_64.
 
 ```bash
-curl -LO https://github.com/Nextron-Labs/KEMtrail/releases/download/v0.1/kemtrail-v0.1-x86_64-unknown-linux-musl.tar.gz
-curl -LO https://github.com/Nextron-Labs/KEMtrail/releases/download/v0.1/SHA256SUMS
+curl -LO https://github.com/Nextron-Labs/KEMtrail/releases/download/v0.2.0/kemtrail-v0.2.0-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://github.com/Nextron-Labs/KEMtrail/releases/download/v0.2.0/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-tar xzf kemtrail-v0.1-x86_64-unknown-linux-musl.tar.gz
-./kemtrail-v0.1-x86_64-unknown-linux-musl/kemtrail --version
+tar xzf kemtrail-v0.2.0-x86_64-unknown-linux-musl.tar.gz
+./kemtrail-v0.2.0-x86_64-unknown-linux-musl/kemtrail --version
 ```
 
 The binaries are not code-signed. On macOS, a download through a browser is quarantined; clear it with `xattr -d com.apple.quarantine kemtrail`.
@@ -379,19 +379,19 @@ Layout: `src/tls/` (ClientHello wire format, key shares, rustls handshakes, cert
 
 Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) when a version tag is pushed:
 
-1. Set `version` in `Cargo.toml` and run `cargo build` so `Cargo.lock` follows.
+1. Set `version` in `Cargo.toml` and run `cargo build` so `Cargo.lock` follows. Add a section for the version to [CHANGELOG.md](CHANGELOG.md); it becomes the release notes.
 2. Regenerate the findings document: `cargo run --release -- explain --all --markdown > docs/FINDINGS.md`.
 3. Commit, then tag and push:
 
 ```bash
-git tag v0.1
-git push origin v0.1
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The workflow then:
-- checks that the tag matches `Cargo.toml` (`v0.1` matches `0.1.0`) and runs the tests;
+- checks that the tag matches `Cargo.toml` (`v0.2.0`, or `v0.2` for `0.2.0`) and runs the tests;
 - builds the five targets with `--locked`, smoke-tests every binary that can run on its build host, and checks that the Linux binaries are statically linked;
-- publishes a GitHub release with `.tar.gz`/`.zip` archives (binary, README, LICENSE, docs/FINDINGS.md), `SHA256SUMS` and generated release notes.
+- publishes a GitHub release with `.tar.gz`/`.zip` archives (binary, README, LICENSE, docs/FINDINGS.md) and `SHA256SUMS`. The notes are the CHANGELOG section followed by GitHub's generated list of changes.
 
 Tags with a suffix (`v0.2.0-rc1`) become pre-releases. Pull requests that change the workflow, `Cargo.toml` or `Cargo.lock`, and manual runs ("Run workflow"), run the same builds and upload the archives as workflow artifacts without publishing anything.
 
