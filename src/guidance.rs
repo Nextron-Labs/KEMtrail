@@ -266,7 +266,8 @@ are still accepted, or what a modern client negotiates) could not be determined.
 TLS 1.2 has no standardized post-quantum or hybrid key exchange. Every TLS 1.2 connection uses
 classical key exchange, even when the server supports hybrid groups in TLS 1.3. TLS 1.3 downgrade
 protection keeps an active attacker from forcing TLS 1.3-capable clients onto TLS 1.2, so the exposure
-is limited to clients that only speak TLS 1.2.",
+is limited to clients that only speak TLS 1.2. KEMtrail reports this for every server that also speaks
+TLS 1.3; servers without TLS 1.3 get KT-TLS-NO-TLS13 instead.",
         remediation: "\
 Find out which clients still negotiate TLS 1.2 (server logs: protocol version per connection). Once
 they are upgraded, disable it, e.g. nginx: ssl_protocols TLSv1.3;",
