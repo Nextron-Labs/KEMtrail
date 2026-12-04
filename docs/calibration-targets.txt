@@ -1,0 +1,42 @@
+# Calibration targets for KEMtrail.
+#
+# A short list of public hosts with known answers. It checks that a
+# KEMtrail installation and the network path it runs on behave as
+# expected:
+#
+#   kemtrail scan -i docs/calibration-targets.txt
+#
+# Every post-quantum host below has its PQ support stated in the
+# operator's own public documentation; docs/CALIBRATION.md lists the
+# sources, the expected results and the caveats. The comment above each
+# target carries its expected result and when and from where it was
+# last verified.
+#
+# If these hosts come back classical from your network, check your
+# network path first: nothing on the path can silently remove the PQ
+# key share from a TLS 1.3 ClientHello (that breaks the handshake),
+# but a TLS-intercepting proxy can terminate the connection and
+# negotiate classical on your behalf. Blocked or dropped probes come
+# back inconclusive, not classical.
+
+# Expected: pq_with_classical_fallback, X25519MLKEM768 negotiated.
+# Verified 2026-12-04, KEMtrail 0.2.0, from a residential network in Japan.
+www.google.com
+
+# Expected: pq_with_classical_fallback, X25519MLKEM768 negotiated.
+# Verified 2026-12-04, KEMtrail 0.2.0, from a residential network in Japan.
+cloudflare.com
+
+# Expected: pq_with_classical_fallback, X25519MLKEM768 negotiated.
+# Verified 2026-12-04, KEMtrail 0.2.0, from a residential network in Japan.
+www.fastly.com
+
+# Expected: pq_with_classical_fallback, X25519MLKEM768 negotiated.
+# Verified 2026-12-04, KEMtrail 0.2.0, from a residential network in Japan.
+www.akamai.com
+
+# Control. Expected: classical_only; x25519 negotiated, every PQ
+# group explicitly rejected.
+# Verified 2026-12-04, KEMtrail 0.2.0, from a residential network in Japan.
+# The control is the entry most likely to drift; see docs/CALIBRATION.md.
+kernel.org
